@@ -1,0 +1,60 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "VRally3Recomp",
+  "repo": "Ivanprestef2/VRally3Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your copy of V-Rally 3 for Game Boy Advance, Europe (AVRP): the .gba file.",
+      "help": "Only the European AVRP copy works (4 MiB). No BIOS needed.",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "gba"
+          ]
+        }
+      ],
+      "check": {
+        "ids": [
+          "AVRP"
+        ]
+      },
+      "dumps": [
+        {
+          "name": "V-Rally 3 (Europe)",
+          "size": 4194304,
+          "crc32": "02d20287"
+        }
+      ]
+    }
+  ],
+  "start": {
+    "program": [
+      "VRally3Recomp.exe",
+      "VRally3Recomp"
+    ],
+    "args": [
+      "--rom",
+      "{input:game}",
+      "--save",
+      "{data}/saves/vrally3_eu.sav"
+    ]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{install}/config.ini"
+        }
+      ]
+    }
+  ],
+  "saves": [
+    "{data}/saves/vrally3_eu.sav"
+  ]
+}

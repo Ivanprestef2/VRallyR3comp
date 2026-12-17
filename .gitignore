@@ -1,0 +1,42 @@
+# Dependencias clonadas por scripts/fetch-deps.* (commits fijados en patches/README.md)
+title/gbarecomp/
+title/recomp-ui/
+
+# Salidas de build y código generado desde la copia del usuario: NUNCA subir
+build/
+title/build/
+title/generated/
+generated/
+title/android/app/build/
+title/android/app/.cxx/
+title/android/build/
+title/android/.gradle/
+.gradle/
+*.apk
+*.aab
+
+# Copia del juego, BIOS y guardados del usuario: NUNCA subir
+*.gba
+*.gbc
+*.gb
+*.bin
+bios/
+roms/
+*.sav
+*.srm
+*.eep
+saves/
+config.ini
+
+# Firma Android: keystores y contraseñas locales, NUNCA subir
+*.keystore
+*.jks
+title/android/signing/
+title/android/signing.local.properties
+local.properties
+keystore.properties
+
+# Logs y temporales
+*.log
+.DS_Store
+__pycache__/

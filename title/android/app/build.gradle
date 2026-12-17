@@ -1,0 +1,43 @@
+plugins {
+    id "com.android.application"
+}
+
+def gameRoot = rootDir.parentFile
+def pick = { String prop, String env, File fallback ->
+    def value = providers.gradleProperty(prop).orNull ?: System.getenv(env)
+    return value ? new File(value) : fallback
+}
+def engineRoot = pick("gbarecompRoot", "GBARECOMP_ROOT", new File(gameRoot, "gbarecomp"))
+def uiRoot = pick("recompUiRoot", "RECOMP_UI_ROOT", new File(gameRoot, "recomp-ui"))
+ext.gbaGame = [
+    applicationId : "com.ivan.vrally3recomp",
+    versionCode   : 14,
+    versionName   : "1.0.1",
+    title         : "V-Rally 3",
+    romLabel      : "V-Rally 3 (Europe) ROM",
+    romSha1       : ["edc0dce8388b92e89bbe34cdeefc1320f4c392a1"],
+    romSize       : 4194304,
+    romFile       : "vrally3_eu.gba",
+    biosRequired  : false,
+    orientation   : "landscape",
+    payloadVersion: "1",
+    variant       : "vrally3",
+    gameToml      : new File(rootDir, "game_android.toml"),
+    gameRoot      : gameRoot,
+    engineRoot    : engineRoot,
+    recompUiRoot  : uiRoot,
+    nativeJobs    : 1,
+    releaseAbis   : ["arm64-v8a"],
+    debugAbis     : ["arm64-v8a"],
+    cmakeArguments: ["-DBUILD_TESTING=OFF"],
+    payloadDirs   : [
+        [from: new File(uiRoot, "assets/common"), into: "assets"],
+        [from: new File(uiRoot, "assets/consoles/gba"), into: "assets"],
+        [from: new File(engineRoot, "LICENSE"), into: "licenses/gbarecomp"],
+        [from: new File(engineRoot, "THIRD_PARTY_ATTRIBUTION.md"), into: "licenses/gbarecomp"],
+        [from: new File(uiRoot, "LICENSE"), into: "licenses/recomp-ui"],
+        [from: new File(engineRoot, "platform/android/third_party/SDL/LICENSE.txt"), into: "licenses/SDL"],
+    ],
+]
+
+apply from: new File(engineRoot, "platform/android/gbarecomp-app.gradle")

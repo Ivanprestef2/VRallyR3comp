@@ -1,0 +1,7 @@
+# Copia este archivo a signing.local.properties (ignorado por Git) y
+# rellénalo con TU keystore para firmar el APK release con tu clave.
+# Nunca subas el archivo real ni tu keystore al repositorio.
+storeFile=/ruta/a/tu/release.keystore
+storePassword=tu-contrasena
+keyAlias=tu-alias
+keyPassword=tu-contrasena

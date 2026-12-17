@@ -1,0 +1,4143 @@
+[game]
+name = "V-Rally 3"
+short_name = "vrally3"
+default_region = "europe"
+
+[program]
+aot_scan_start = 0x080000C0
+aot_scan_end = 0x080B0000
+name = "V-Rally 3 (Europe)"
+id = "AVRP"
+load_address = 0x08000000
+size = 0x00400000
+entry_pc = 0x08000000
+
+[identity]
+sha1 = "edc0dce8388b92e89bbe34cdeefc1320f4c392a1"
+
+[bios]
+path = "gbarecomp/bios/gba_bios.bin"
+sha1 = "300c20df6731a33952ded8c436f7f186d25d3492"
+
+[rom]
+path = "roms/vrally3_eu.gba"
+sha1 = "edc0dce8388b92e89bbe34cdeefc1320f4c392a1"
+
+[recompiler]
+entry_point = "0x08000000"
+out_dir = "generated"
+
+[save]
+type = "eeprom"
+size = 512
+
+[runtime]
+debug_port = 19843
+window_title = "V-Rally 3"
+
+[video]
+screen = "frontlit"
+view_width = 240
+resize_view = false
+
+[functions]
+arm = []
+thumb = []
+
+# Verified by host headless run 2026-12-17: dispatch misses bridged by the
+# interpreter; the main entry (0x08069DE8) aborted in EWRAM data while
+# bridging, so these roots must be statically recompiled.
+[[extra_func]]
+addr = 0x08069DAC
+mode = "arm"
+note = "self-heal miss, host run 2026-12-17"
+
+[[extra_func]]
+addr = 0x08069DE8
+mode = "arm"
+note = "main entry self-heal miss; bridge aborted at EWRAM data 0x020693B8"
+
+[[extra_func]]
+addr = 0x080A9E30
+mode = "arm"
+note = "self-heal miss, host run 2026-12-17"
+
+[[extra_func]]
+addr = 0x080A9E88
+mode = "arm"
+note = "self-heal miss, host run 2026-12-17"
+
+[[extra_func]]
+addr = 0x080A9EB0
+mode = "arm"
+note = "self-heal miss, host run 2026-12-17"
+
+# RAM-resident entries verified 2026-12-17 by byte-matching live IWRAM
+# dumps against the ROM (match lengths 0x300/0x5C/0xAFC/0x26B4).
+[[extra_func]]
+addr = 0x03007700
+source_addr = 0x080AA2AC
+mode = "arm"
+note = "IRQ handler in IWRAM, bridged x83 before abort in EWRAM data"
+
+[[extra_func]]
+addr = 0x0300774C
+source_addr = 0x080AA2F8
+mode = "arm"
+note = "IWRAM entry, bridged x81"
+
+[[extra_func]]
+addr = 0x03000084
+source_addr = 0x081F8DC4
+mode = "arm"
+note = "IWRAM entry, self-heal miss"
+
+[[extra_func]]
+addr = 0x0300504C
+source_addr = 0x081FDD8C
+mode = "arm"
+note = "IWRAM entry, self-heal miss"
+
+# Interior/resume misses from host run 2026-12-17 (IRQ stack leaked 0x18
+# per frame while these were bridged; native resume aliases fix the iret).
+[[extra_func]]
+addr = 0x0300008C
+source_addr = 0x081F8DCC
+mode = "arm"
+resume = true
+note = "interior of IWRAM 0x03000084"
+
+[[extra_func]]
+addr = 0x03007774
+source_addr = 0x080AA320
+mode = "arm"
+resume = true
+note = "interior of IWRAM IRQ handler"
+
+[[extra_func]]
+addr = 0x080A9DFC
+mode = "arm"
+resume = true
+note = "interior resume, host run 2026-12-17"
+
+[[extra_func]]
+addr = 0x0836D1D0
+mode = "thumb"
+resume = true
+note = "interior resume, bridged x197"
+
+[[extra_func]]
+addr = 0x0836E064
+mode = "thumb"
+resume = true
+note = "interior resume, host run 2026-12-17"
+
+[[extra_func]]
+addr = 0x03007738
+source_addr = 0x080AA2E4
+mode = "arm"
+resume = true
+note = "IRQ handler return point, source byte-verified"
+
+[[extra_func]]
+addr = 0x0300346C
+source_addr = 0x081FC1AC
+mode = "arm"
+resume = true
+note = "IWRAM interior, source byte-verified 64B"
+
+
+[[extra_func]]
+addr = 0x030053E4
+source_addr = 0x081FE124
+mode = "arm"
+resume = true
+note = "IWRAM interior bridged x268, source byte-verified 64B"
+
+[[extra_func]]
+addr = 0x030034CC
+source_addr = 0x081FC20C
+mode = "arm"
+resume = true
+note = "IWRAM interior bridged x134, source byte-verified 64B"
+
+[[extra_func]]
+addr = 0x0806D458
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D460
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D468
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D46C
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D470
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D474
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D478
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D47C
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D488
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D490
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D498
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D49C
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D4A0
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D4CC
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D4D4
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x0806D4D8
+mode = "arm"
+resume = true
+note = "ROM interior resume, host run5"
+
+[[extra_func]]
+addr = 0x080AA918
+mode = "arm"
+resume = true
+note = "vblank wait loop fall-through from 0x080AA8F8; missing caused pc=0 return"
+
+[[extra_func]]
+addr = 0x030036C0
+source_addr = 0x081FC400
+mode = "arm"
+resume = true
+note = "IWRAM interior bridged x134, source byte-verified 64B"
+
+[[extra_func]]
+addr = 0x03006214
+source_addr = 0x081FEF54
+mode = "arm"
+resume = true
+note = "IWRAM interior bridged x268, source byte-verified 64B"
+
+
+[[code_copy]]
+runtime_start = 0x03007700
+source_start = 0x080AA2AC
+size = 0x300
+name = "irq_handler"
+note = "byte-verified 0x300 contiguous match; 0x774C source corrected to 0x080AA2F8 (128B unique)"
+
+[[code_copy]]
+runtime_start = 0x03000084
+source_start = 0x081F8DC4
+size = 0xAFC
+name = "iwram_main_a"
+note = "byte-verified contiguous match"
+
+[[code_copy]]
+runtime_start = 0x0300504C
+source_start = 0x081FDD8C
+size = 0x26B4
+name = "iwram_main_b"
+note = "byte-verified contiguous match"
+
+[[extra_func]]
+addr = 0x030036B0
+source_addr = 0x081FC3F0
+mode = "arm"
+resume = true
+note = "IWRAM interior, source byte-verified 128B unique"
+
+[[extra_func]]
+addr = 0x03003814
+source_addr = 0x081FC554
+mode = "arm"
+resume = true
+note = "IWRAM interior bridged x133, source byte-verified 128B unique"
+
+[[extra_func]]
+addr = 0x0300384C
+source_addr = 0x081FC58C
+mode = "arm"
+resume = true
+note = "IWRAM interior bridged x134, source byte-verified 64B unique"
+
+[[extra_func]]
+addr = 0x03007728
+source_addr = 0x080AA2D4
+mode = "arm"
+resume = true
+note = "IRQ handler interior, source byte-verified"
+
+[[extra_func]]
+addr = 0x0300773C
+source_addr = 0x080AA2E8
+mode = "arm"
+resume = true
+note = "IRQ handler interior, source byte-verified"
+
+[[extra_func]]
+addr = 0x03007750
+source_addr = 0x080AA2FC
+mode = "arm"
+resume = true
+note = "IRQ handler interior, source byte-verified (AA2FC variant)"
+
+[[extra_func]]
+addr = 0x03007778
+source_addr = 0x080AA324
+mode = "arm"
+resume = true
+note = "IRQ handler interior, source byte-verified"
+
+[[extra_func]]
+addr = 0x03007780
+source_addr = 0x080AA32C
+mode = "arm"
+resume = true
+note = "IRQ handler interior, source byte-verified"
+
+[[extra_func]]
+addr = 0x0300778C
+source_addr = 0x080AA338
+mode = "arm"
+resume = true
+note = "IRQ handler interior, source byte-verified"
+
+[[extra_func]]
+addr = 0x03003480
+source_addr = 0x081FC1C0
+mode = "arm"
+resume = true
+note = "IWRAM interior, host-run11, source byte-verified 64B unique"
+
+[[extra_func]]
+addr = 0x03003AA8
+source_addr = 0x081FC7E8
+mode = "arm"
+resume = true
+note = "IWRAM interior, host-run11, source byte-verified 64B unique"
+
+[[extra_func]]
+addr = 0x03005364
+source_addr = 0x081FE0A4
+mode = "arm"
+resume = true
+note = "IWRAM interior, host-run11, source byte-verified 64B unique"
+
+[[extra_func]]
+addr = 0x0300536C
+source_addr = 0x081FE0AC
+mode = "arm"
+resume = true
+note = "IWRAM interior, host-run11, source byte-verified 64B unique"
+
+[[extra_func]]
+addr = 0x030061C8
+source_addr = 0x081FEF08
+mode = "arm"
+resume = true
+note = "IWRAM interior, host-run11, source byte-verified 64B unique"
+
+[[extra_func]]
+addr = 0x0806613C
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x08066144
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x0806614C
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x08066150
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x08066154
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x08066158
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x0806615C
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x08066160
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x08066164
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x0806616C
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x08066174
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x0806617C
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x08066180
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x08066184
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x08066188
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x080661BC
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x080661D0
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x08066218
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x0806621C
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x08066220
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x08066224
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x08077B18
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x080A9DF4
+mode = "arm"
+resume = true
+note = "ROM interior resume, host-run11"
+
+[[extra_func]]
+addr = 0x03003884
+source_addr = 0x081FC5C4
+mode = "arm"
+resume = true
+note = "IWRAM interior, host-run12, source byte-verified 64B unique"
+
+[[extra_func]]
+addr = 0x03003B2C
+source_addr = 0x081FC86C
+mode = "arm"
+resume = true
+note = "IWRAM interior, host-run12, source byte-verified 64B unique"
+
+[[extra_func]]
+addr = 0x03003B54
+source_addr = 0x081FC894
+mode = "arm"
+resume = true
+note = "IWRAM interior, host-run12, source byte-verified 64B unique"
+
+[[extra_func]]
+addr = 0x03003B68
+source_addr = 0x081FC8A8
+mode = "arm"
+resume = true
+note = "IWRAM interior, host-run12, source byte-verified 64B unique"
+
+[[extra_func]]
+addr = 0x03003CB8
+source_addr = 0x081FC9F8
+mode = "arm"
+resume = true
+note = "IWRAM interior, host-run12, source byte-verified 64B unique"
+
+[[extra_func]]
+addr = 0x03003CCC
+source_addr = 0x081FCA0C
+mode = "arm"
+resume = true
+note = "IWRAM interior, host-run12, source byte-verified 64B unique"
+
+[[extra_func]]
+addr = 0x03003CE0
+source_addr = 0x081FCA20
+mode = "arm"
+resume = true
+note = "IWRAM interior, host-run12, source byte-verified 64B unique"
+
+[[extra_func]]
+addr = 0x0806D038
+mode = "arm"
+note = "language-confirm entry bridged x1; bridge exceeded 200M insns waiting in RAM loop, fix3 host repro"
+
+[[extra_func]]
+addr = 0x030039C4
+source_addr = 0x081FC704
+mode = "arm"
+resume = true
+note = "IWRAM interior miss in language flow, fix3 host repro"
+
+[[extra_func]]
+addr = 0x030039C8
+source_addr = 0x081FC708
+mode = "arm"
+resume = true
+note = "IWRAM interior miss in language flow, fix3 host repro"
+
+[[extra_func]]
+addr = 0x03003BFC
+source_addr = 0x081FC93C
+mode = "arm"
+resume = true
+note = "IWRAM jump-table case miss in language flow, fix3 host repro"
+
+[[extra_func]]
+addr = 0x03003C10
+source_addr = 0x081FC950
+mode = "arm"
+resume = true
+note = "IWRAM jump-table case miss in language flow, fix3 host repro"
+
+[[extra_func]]
+addr = 0x03003C18
+source_addr = 0x081FC958
+mode = "arm"
+resume = true
+note = "IWRAM jump-table case miss in language flow, fix3 host repro"
+
+[[extra_func]]
+addr = 0x03003C24
+source_addr = 0x081FC964
+mode = "arm"
+resume = true
+note = "IWRAM jump-table case miss in language flow, fix3 host repro"
+
+[[extra_func]]
+addr = 0x03003C28
+source_addr = 0x081FC968
+mode = "arm"
+resume = true
+note = "IWRAM jump-table case miss in language flow, fix3 host repro"
+
+[[extra_func]]
+addr = 0x03003C38
+source_addr = 0x081FC978
+mode = "arm"
+resume = true
+note = "IWRAM jump-table case miss in language flow, fix3 host repro"
+
+[[extra_func]]
+addr = 0x030039AC
+source_addr = 0x081FC6EC
+mode = "arm"
+resume = true
+note = "IWRAM interior miss after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x030039B8
+source_addr = 0x081FC6F8
+mode = "arm"
+resume = true
+note = "IWRAM interior miss after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x030039BC
+source_addr = 0x081FC6FC
+mode = "arm"
+resume = true
+note = "IWRAM interior miss after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x030039C0
+source_addr = 0x081FC700
+mode = "arm"
+resume = true
+note = "IWRAM interior miss after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C3E0
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C3E8
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C3F0
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C3F4
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C3F8
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C3FC
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C400
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C404
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C408
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C410
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C418
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C420
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C424
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C458
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C45C
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C47C
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C4A0
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C4A8
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C4B0
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C4B4
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C4B8
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C4BC
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806C4C0
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x03003994
+source_addr = 0x081FC6D4
+mode = "arm"
+resume = true
+note = "IWRAM interior miss after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x03003998
+source_addr = 0x081FC6D8
+mode = "arm"
+resume = true
+note = "IWRAM interior miss after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x030039A0
+source_addr = 0x081FC6E0
+mode = "arm"
+resume = true
+note = "IWRAM interior miss after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x080A9DF0
+mode = "arm"
+resume = true
+note = "ROM interior resume after language confirm, fix3 host repro"
+
+[[extra_func]]
+addr = 0x0806D06C
+mode = "arm"
+note = "create-save entry bridged x1; bridge exceeded 200M insns, fix4 host repro"
+
+[[extra_func]]
+addr = 0x0806BB54
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BB88
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BB90
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BB98
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BBA0
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BBA8
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BBAC
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BBB0
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BBB4
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BBE8
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BBEC
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BBF0
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BBF8
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BC00
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BC08
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BC0C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BC10
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BC30
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BC34
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BC38
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BC84
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BC98
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806BCA0
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806D1F8
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0806D2B8
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D28
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D30
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D50
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D54
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D58
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D5C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D60
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D64
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D68
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D70
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D78
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D80
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D84
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D88
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071D8C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071DB8
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071DBC
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071DC8
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071DCC
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071DD0
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071DD4
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071DD8
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071E2C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08071E30
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075A80
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075A94
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075A9C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075AA0
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075AA4
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075AA8
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075AAC
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075AB0
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075AB4
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075ABC
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075AD4
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075B8C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075BC0
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075C00
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075C14
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075C44
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075C4C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075C60
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075C78
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075E14
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075E18
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075EC8
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075ECC
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075F4C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08075FF0
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076770
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076784
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0807678C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076790
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076794
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076798
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076858
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0807685C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076860
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076868
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076880
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076888
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080768E4
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080768E8
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080768EC
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076B84
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076BAC
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076BB4
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076C28
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076C3C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08076D00
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0807772C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080777A8
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080778AC
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080778B0
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080778B4
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080778B8
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082C58
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082C60
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082C68
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082C6C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082C70
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082C74
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082C78
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082C7C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082C80
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082C88
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082C90
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082C98
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082D08
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082D0C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082D10
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082F5C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082F70
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08082F78
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x0808343C
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x08083470
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080834C8
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080834CC
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080834D0
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080834D4
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080A9DDC
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080A9DE4
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+[[extra_func]]
+addr = 0x080A9DEC
+mode = "arm"
+resume = true
+note = "ROM interior miss, fix4 host run to stage info"
+
+# Fix5 sweep 2026-12-17: race entry bridged >200M insns (Arrancar especial)
+[[extra_func]]
+addr = 0x080043C0
+mode = "arm"
+note = "fix5 race entry self-heal miss, abort pc=0x03003BBC"
+
+# Fix5 sweep: IRQ handler overlays per mode (byte-verified live dumps)
+[[code_copy]]
+runtime_start = 0x03007700
+source_start = 0x080A9EF0
+size = 0x300
+name = "irq_race"
+note = "fix5 byte-verified live race IRQ variant"
+
+[[code_copy]]
+runtime_start = 0x03007700
+source_start = 0x080AA5D8
+size = 0x300
+name = "irq_menu"
+note = "fix5 byte-verified live menu IRQ variant"
+
+[[extra_func]]
+addr = 0x03000000
+source_addr = 0x081F8D40
+mode = "arm"
+note = "fix5 race bridged, byte-verified"
+
+[[extra_func]]
+addr = 0x0300775C
+source_addr = 0x080A9F4C
+mode = "arm"
+note = "fix5 race IRQ interior bridged x558880"
+
+[[extra_func]]
+addr = 0x0300777C
+source_addr = 0x080A9F6C
+mode = "arm"
+note = "fix5 race IRQ interior bridged"
+
+[[extra_func]]
+addr = 0x080A9C4C
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C50
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C54
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C58
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C5C
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C60
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C64
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C68
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C6C
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C70
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C74
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C78
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C7C
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C80
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C84
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C88
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C8C
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9C90
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9CE8
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x080A9DD8
+mode = "arm"
+note = "fix5 race switch case bridged"
+
+[[extra_func]]
+addr = 0x08004810
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08004B08
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08005034
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08005228
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x0800583C
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08006300
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08006664
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x0800674C
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080067FC
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080069AC
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08007734
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08007A84
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08007B48
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08007D14
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08007D48
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08007F18
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08008088
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x0800824C
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08008360
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080083AC
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080083EC
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08033600
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08065B30
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x08065E0C
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x0806B9C8
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x0809BDCC
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080A9F58
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080A9F6C
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080AA068
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080AA07C
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080AA0E4
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080AA2D4
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080AA2E8
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080AA39C
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080AA3B0
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080AA418
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080AA600
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080AA614
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080AA6AC
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080AA6C0
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080AA70C
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x080AAEE8
+mode = "arm"
+note = "fix5 static ARM push-lr candidate"
+
+[[extra_func]]
+addr = 0x0806B784
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B798
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B7A0
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B7A4
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B7A8
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B7AC
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B7B0
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B7B4
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B7B8
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B7C0
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B7C8
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B7D0
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B7D4
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B7D8
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B7F8
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B7FC
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B800
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B804
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B808
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B80C
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806B858
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BDE0
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BDE8
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BDF0
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BDF4
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BDF8
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BDFC
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE00
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE04
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE08
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE10
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE18
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE20
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE24
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE28
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE2C
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE4C
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE54
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE58
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE5C
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE60
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BE64
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF18
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF20
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF28
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF2C
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF30
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF34
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF38
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF3C
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF40
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF48
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF50
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF58
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF5C
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF60
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF64
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF84
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF8C
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF94
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF98
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BF9C
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BFA0
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BFA4
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806BFF4
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806C038
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806C07C
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806C0D0
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806C0DC
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806C264
+mode = "arm"
+note = "fix5 route bridged miss"
+
+[[extra_func]]
+addr = 0x0806C27C
+mode = "arm"
+note = "fix5 route bridged miss"
+
+# Fix5 sweep route misses (options/modes/race/pause)
+
+[[extra_func]]
+addr = 0x080041DC
+mode = "thumb"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005F64
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005F6C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005F74
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005F78
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005F7C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005F98
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005F9C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FA0
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FA4
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FA8
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FAC
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FB0
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FB4
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FB8
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FBC
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FC0
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FC4
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FCC
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FD4
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FDC
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FE0
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08005FE8
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08006064
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08006068
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x0800606C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08006070
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08006074
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08006078
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x0800607C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08006080
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08006084
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08006088
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x0800608C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08006090
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08006094
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08006098
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x0800609C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x080060A0
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081D48
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081D5C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081D64
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081D68
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081D6C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081D70
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081D74
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081D78
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081D7C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081D84
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081D9C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081DA4
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081DD4
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081DD8
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081DDC
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081DF0
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081E7C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081E84
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081EA0
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081EE4
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081FA8
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08081FBC
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08082080
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08082084
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08082088
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x0808208C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08082090
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08082094
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x0808246C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x0808734C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08087360
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08087368
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x0808736C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08087370
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08087374
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08087378
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x0808737C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08087380
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08087388
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x080873A0
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x080873A8
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x080873D8
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x080873DC
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x080873E0
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x0808743C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x080874E0
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08087528
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08087798
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x080877A0
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x080877F0
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08087854
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08087858
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x0808785C
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x08087860
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x03000078
+source_addr = 0x081F8DB8
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x03002348
+source_addr = 0x081FB088
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x03003554
+source_addr = 0x081FC294
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x030036A0
+source_addr = 0x081FC3E0
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x03004B60
+source_addr = 0x081FCCC8
+mode = "arm"
+note = "fix5 sweep bridged miss"
+
+[[extra_func]]
+addr = 0x03003290
+source_addr = 0x081FBFD0
+mode = "arm"
+note = "fix5 verify-full RAM interior miss"
+
+[[extra_func]]
+addr = 0x03003690
+source_addr = 0x081FC3D0
+mode = "arm"
+note = "fix5 verify-full RAM interior miss"
+
+[[extra_func]]
+addr = 0x03003FC4
+source_addr = 0x081FCD04
+mode = "arm"
+note = "fix5 verify-full RAM interior miss"
+
+[[extra_func]]
+addr = 0x03003FD8
+source_addr = 0x081FCD18
+mode = "arm"
+note = "fix5 verify-full RAM interior miss"
+
+[[extra_func]]
+addr = 0x03003FEC
+source_addr = 0x081FCD2C
+mode = "arm"
+note = "fix5 verify-full RAM interior miss"
+
+[[extra_func]]
+addr = 0x03004000
+source_addr = 0x081FCD40
+mode = "arm"
+note = "fix5 verify-full RAM interior miss"
+
+[[extra_func]]
+addr = 0x03007778
+source_addr = 0x080A9F68
+mode = "arm"
+note = "fix5 verify-full RAM interior miss"
+
+[[extra_func]]
+addr = 0x03007780
+source_addr = 0x080A9F70
+mode = "arm"
+note = "fix5 verify-full RAM interior miss"
+
+# Fix6 perf: IRQ overlay variants + bridged RAM hot paths
+
+[[extra_func]]
+addr = 0x03007700
+source_addr = 0x080A9EF0
+mode = "arm"
+note = "fix6 irq_race variant seed"
+
+[[extra_func]]
+addr = 0x03007724
+source_addr = 0x080A9F14
+mode = "arm"
+note = "fix6 irq_race variant seed"
+
+[[extra_func]]
+addr = 0x03007728
+source_addr = 0x080A9F18
+mode = "arm"
+note = "fix6 irq_race variant seed"
+
+[[extra_func]]
+addr = 0x03007738
+source_addr = 0x080A9F28
+mode = "arm"
+note = "fix6 irq_race variant seed"
+
+[[extra_func]]
+addr = 0x0300773C
+source_addr = 0x080A9F2C
+mode = "arm"
+note = "fix6 irq_race variant seed"
+
+[[extra_func]]
+addr = 0x0300774C
+source_addr = 0x080A9F3C
+mode = "arm"
+note = "fix6 irq_race variant seed"
+
+[[extra_func]]
+addr = 0x03007750
+source_addr = 0x080A9F40
+mode = "arm"
+note = "fix6 irq_race variant seed"
+
+[[extra_func]]
+addr = 0x03007768
+source_addr = 0x080A9F58
+mode = "arm"
+note = "fix6 irq_race variant seed"
+
+[[extra_func]]
+addr = 0x03007774
+source_addr = 0x080A9F64
+mode = "arm"
+note = "fix6 irq_race variant seed"
+
+[[extra_func]]
+addr = 0x0300778C
+source_addr = 0x080A9F7C
+mode = "arm"
+note = "fix6 irq_race variant seed"
+
+[[extra_func]]
+addr = 0x030077A4
+source_addr = 0x080A9F94
+mode = "arm"
+note = "fix6 irq_race variant seed"
+
+[[extra_func]]
+addr = 0x030077F0
+source_addr = 0x080A9FE0
+mode = "arm"
+note = "fix6 irq_race variant seed"
+
+[[extra_func]]
+addr = 0x03007700
+source_addr = 0x080AA5D8
+mode = "arm"
+note = "fix6 irq_menu variant seed"
+
+[[extra_func]]
+addr = 0x03007724
+source_addr = 0x080AA5FC
+mode = "arm"
+note = "fix6 irq_menu variant seed"
+
+[[extra_func]]
+addr = 0x03007728
+source_addr = 0x080AA600
+mode = "arm"
+note = "fix6 irq_menu variant seed"
+
+[[extra_func]]
+addr = 0x03007738
+source_addr = 0x080AA610
+mode = "arm"
+note = "fix6 irq_menu variant seed"
+
+[[extra_func]]
+addr = 0x0300773C
+source_addr = 0x080AA614
+mode = "arm"
+note = "fix6 irq_menu variant seed"
+
+[[extra_func]]
+addr = 0x0300774C
+source_addr = 0x080AA624
+mode = "arm"
+note = "fix6 irq_menu variant seed"
+
+[[extra_func]]
+addr = 0x03007750
+source_addr = 0x080AA628
+mode = "arm"
+note = "fix6 irq_menu variant seed"
+
+[[extra_func]]
+addr = 0x03007768
+source_addr = 0x080AA640
+mode = "arm"
+note = "fix6 irq_menu variant seed"
+
+[[extra_func]]
+addr = 0x03007774
+source_addr = 0x080AA64C
+mode = "arm"
+note = "fix6 irq_menu variant seed"
+
+[[extra_func]]
+addr = 0x0300778C
+source_addr = 0x080AA664
+mode = "arm"
+note = "fix6 irq_menu variant seed"
+
+[[extra_func]]
+addr = 0x030077A4
+source_addr = 0x080AA67C
+mode = "arm"
+note = "fix6 irq_menu variant seed"
+
+[[extra_func]]
+addr = 0x030077F0
+source_addr = 0x080AA6C8
+mode = "arm"
+note = "fix6 irq_menu variant seed"
+
+[[extra_func]]
+addr = 0x03003290
+source_addr = 0x081FBFD0
+mode = "arm"
+note = "fix6 bridged RAM hot path, byte-verified mapping"
+
+[[extra_func]]
+addr = 0x03003690
+source_addr = 0x081FC3D0
+mode = "arm"
+note = "fix6 bridged RAM hot path, byte-verified mapping"
+
+[[extra_func]]
+addr = 0x03003FC4
+source_addr = 0x081FCD04
+mode = "arm"
+note = "fix6 bridged RAM hot path, byte-verified mapping"
+
+[[extra_func]]
+addr = 0x03003FD8
+source_addr = 0x081FCD18
+mode = "arm"
+note = "fix6 bridged RAM hot path, byte-verified mapping"
+
+[[extra_func]]
+addr = 0x03003FEC
+source_addr = 0x081FCD2C
+mode = "arm"
+note = "fix6 bridged RAM hot path, byte-verified mapping"
+
+[[extra_func]]
+addr = 0x03004000
+source_addr = 0x081FCD40
+mode = "arm"
+note = "fix6 bridged RAM hot path, byte-verified mapping"
+
+[[extra_func]]
+addr = 0x03004B60
+source_addr = 0x081FD8A0
+mode = "arm"
+note = "fix6 bridged RAM hot path, byte-verified mapping"
+
+[[code_copy]]
+runtime_start = 0x03004B60
+source_start = 0x081FD8A0
+size = 0x4EC
+name = "iwram_mixer_race"
+note = "fix6 byte-verified live race variant, bridged x1200/3600f"
+
+[[extra_func]]
+addr = 0x03004BF8
+source_addr = 0x081FD938
+mode = "arm"
+note = "fix6 mixer interior bridged x1200/3600f"
+
+[[extra_func]]
+addr = 0x03004D30
+source_addr = 0x81fda70
+mode = "arm"
+note = "fix6 mixer interior iterate"
+
+[[extra_func]]
+addr = 0x030040CC
+source_addr = 0x081FCE0C
+mode = "arm"
+note = "fix6 fresh-route bridged"
+
+[[extra_func]]
+addr = 0x030040E0
+source_addr = 0x081FCE20
+mode = "arm"
+note = "fix6 fresh-route bridged"
+
+[[extra_func]]
+addr = 0x03004B98
+source_addr = 0x081FD8D8
+mode = "arm"
+note = "fix6 fresh-route bridged"
+
+[[extra_func]]
+addr = 0x03004BB8
+source_addr = 0x081FD8F8
+mode = "arm"
+note = "fix6 fresh-route bridged"
+
+[[extra_func]]
+addr = 0x03004CD4
+source_addr = 0x081FDA14
+mode = "arm"
+note = "fix6 fresh-route bridged"
+
+# Fix9 anamorphic widescreen 16:9 (experimental, default off): the V3D
+# projection focal is scaled by k=108/128 in the title callbacks (reciprocal
+# table override) and the horizontal clip coefficient follows 93 -> 79
+# (mvn #92 -> #78, i.e. -93 -> -79). Only these exact ALU immediates may
+# consult the callback; with the option off the callback is not installed
+# and the original immediates run unchanged. The three 4-byte code_copy
+# spans below exist because override validation requires each site to lie
+# in the program image or a declared copy span, and the A-side V3D region
+# (0x03000B80..0x03004B60) has no whole-region copy declaration; each span
+# is the byte-verified instruction word (runtime + 0x051F8D40 = ROM source).
+# The B-side sites already lie inside iwram_main_b.
+[[code_copy]]
+runtime_start = 0x03002138
+source_start = 0x081FAE78
+size = 4
+name = "iwram_v3d_clip_a_outcode"
+note = "fix9 byte-verified mov r6,#93"
+
+[[code_copy]]
+runtime_start = 0x03002BB0
+source_start = 0x081FB8F0
+size = 4
+name = "iwram_v3d_clip_a_stage"
+note = "fix9 byte-verified mov r12,#93"
+
+[[code_copy]]
+runtime_start = 0x03002F94
+source_start = 0x081FBCD4
+size = 4
+name = "iwram_v3d_clip_a_plane"
+note = "fix9 byte-verified mvn r12,#92"
+
+[[alu_immediate_override]]
+addr = 0x03002138
+note = "fix9 V3D A outcode mov r6,#93 -> #79 when widescreen on"
+
+[[alu_immediate_override]]
+addr = 0x03002BB0
+note = "fix9 V3D A clip stage mov r12,#93 -> #79 when widescreen on"
+
+[[alu_immediate_override]]
+addr = 0x0300525C
+note = "fix9 V3D B outcode mov r6,#93 -> #79 when widescreen on"
+
+[[alu_immediate_override]]
+addr = 0x03005B58
+note = "fix9 V3D B clip stage mov r12,#93 -> #79 when widescreen on"
+
+[[alu_immediate_override]]
+addr = 0x03002F94
+note = "fix9 V3D A clip plane mvn r12,#92 -> #78 (-93 -> -79) when widescreen on"
+
+[[alu_immediate_override]]
+addr = 0x03005F38
+note = "fix9 V3D B clip plane mvn r12,#92 -> #78 (-93 -> -79) when widescreen on"
+
+# Fix9 vertical clip companion (found by host capture, 2026-12-17): with the
+# focal scaled by k the unchanged Y coefficient 68/109 limited screenY to
+# [13,147], leaving rows 148-159 backdrop-empty at the bottom of the 16:9
+# crop. 68 -> 81 (81/109 = 0.743 ~= 80/108) extends the vertical frustum to
+# the full 160 rows. Same six-site pattern as X: outcode, clip stage and
+# clip plane, for both polygon engines A and B.
+[[code_copy]]
+runtime_start = 0x03002140
+source_start = 0x081FAE80
+size = 4
+name = "iwram_v3d_clip_a_outcode_y"
+note = "fix9 byte-verified mov r8,#68"
+
+[[code_copy]]
+runtime_start = 0x030029EC
+source_start = 0x081FB72C
+size = 4
+name = "iwram_v3d_clip_a_stage_y"
+note = "fix9 byte-verified mov lr,#68"
+
+[[code_copy]]
+runtime_start = 0x03002DD0
+source_start = 0x081FBB10
+size = 4
+name = "iwram_v3d_clip_a_plane_y"
+note = "fix9 byte-verified mov lr,#68"
+
+[[alu_immediate_override]]
+addr = 0x03002140
+note = "fix9 V3D A outcode mov r8,#68 -> #81 when widescreen on"
+
+[[alu_immediate_override]]
+addr = 0x030029EC
+note = "fix9 V3D A clip stage mov lr,#68 -> #81 when widescreen on"
+
+[[alu_immediate_override]]
+addr = 0x03002DD0
+note = "fix9 V3D A clip plane mov lr,#68 -> #81 when widescreen on"
+
+[[alu_immediate_override]]
+addr = 0x03005264
+note = "fix9 V3D B outcode mov r8,#68 -> #81 when widescreen on"
+
+[[alu_immediate_override]]
+addr = 0x03005994
+note = "fix9 V3D B clip stage mov lr,#68 -> #81 when widescreen on"
+
+[[alu_immediate_override]]
+addr = 0x03005D74
+note = "fix9 V3D B clip plane mov lr,#68 -> #81 when widescreen on"
+
+# Fix10 finish/results harvest (host, 2026-12-17): autopilot drove
+# Especial 1-2 to the finish (frame 21327, seg 336, time 199.85s) into
+# CLASIFICACION ESPECIAL results and on to the next special with A.
+# These PCs were bridged by the interpreter on that route; on the phone
+# the same finish left a black screen. ROM entries are in the cart image;
+# the IWRAM entry source was byte-verified (64B unique match in ROM).
+
+[[extra_func]]
+addr = 0x03003680
+source_addr = 0x081FC3C0
+resume = true
+mode = "arm"
+note = "fix10 race interior, bridged x24 on finish route, source byte-verified 64B unique"
+
+[[extra_func]]
+addr = 0x080A9C38
+mode = "arm"
+note = "fix10 race miss on finish route, bridged x3"
+
+[[extra_func]]
+addr = 0x080A9C3C
+mode = "arm"
+note = "fix10 race miss on finish route, bridged x4"
+
+[[extra_func]]
+addr = 0x080A9C40
+mode = "arm"
+note = "fix10 race miss on finish route, bridged x12"
+
+[[extra_func]]
+addr = 0x080A9C44
+mode = "arm"
+note = "fix10 race miss on finish route, bridged x20"
+
+[[extra_func]]
+addr = 0x080A9C48
+mode = "arm"
+note = "fix10 race miss on finish route, bridged x19"
+
+[[extra_func]]
+addr = 0x0800A940
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800A960
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800A968
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800A994
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800A998
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800A99C
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800A9A0
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800AD2C
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x10"
+
+[[extra_func]]
+addr = 0x0800AE60
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x10"
+
+[[extra_func]]
+addr = 0x0800AE6C
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x10"
+
+[[extra_func]]
+addr = 0x0800AE90
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x10"
+
+[[extra_func]]
+addr = 0x0800AE9C
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x10"
+
+[[extra_func]]
+addr = 0x0800AEC0
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x10"
+
+[[extra_func]]
+addr = 0x0800AEF4
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800AEFC
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x9"
+
+[[extra_func]]
+addr = 0x0800AFBC
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x10"
+
+[[extra_func]]
+addr = 0x0800AFE4
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800AFE8
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800AFEC
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800AFF4
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800B00C
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800B014
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800B044
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[extra_func]]
+addr = 0x0800B048
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1797"
+
+[[extra_func]]
+addr = 0x0800B05C
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x35"
+
+[[extra_func]]
+addr = 0x0800B0D4
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1796"
+
+[[extra_func]]
+addr = 0x0800B0D8
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1796"
+
+[[extra_func]]
+addr = 0x0800B0DC
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1796"
+
+[[extra_func]]
+addr = 0x0800B0E0
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1796"
+
+[[extra_func]]
+addr = 0x0800B3B4
+mode = "arm"
+note = "fix10 finish/results (CLASIFICACION ESPECIAL) miss, bridged x1"
+
+[[code_copy]]
+runtime_start = 0x03007700
+source_start = 0x080AA36C
+size = 0x300
+name = "irq_pausequit"
+note = "fix10 sibling pause-quit IRQ variant, byte-verified 0x300 contiguous match, bridged x7402/600f"
+
+[[extra_func]]
+addr = 0x03007700
+source_addr = 0x080AA36C
+mode = "arm"
+note = "fix10 irq_pausequit variant seed"
+
+# Fix10 sibling Time Trial harvest (host, 2026-12-17): countdown/GO
+# overlay PCs bridged at TT race start (35 PCs, x95-96 for the GO loop).
+
+[[extra_func]]
+addr = 0x080056AC
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x080056E8
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005700
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005704
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005708
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005724
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005728
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x0800572C
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005730
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005734
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005738
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x0800573C
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005740
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005744
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005748
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005750
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005768
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005770
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005774
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x0800577C
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x080057E4
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x080057E8
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x080057EC
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x080057F0
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x080057F4
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x080057F8
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x080057FC
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005800
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005804
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005808
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x0800580C
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005810
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005814
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x08005818
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+[[extra_func]]
+addr = 0x0800582C
+mode = "arm"
+note = "fix10 Time Trial countdown/GO miss"
+
+# Fix11 z-buffer/resolucion Nx experimental (host, 2026-12-17): captura
+# pre-proyeccion V3D con z cam-space (ver host-fix10-z/NOTAS-FIX10-Z.md).
+# Los callbacks del titulo declinan siempre (devuelven 0): el guest corre
+# intacto y solo se observa. Desactivados por defecto; la opcion Display
+# "3D z-buffer resolution" los habilita. El hook de particulas marca el
+# instante escena-solo (tras el raster, antes de particulas/billboards)
+# para la mascara de composicion que conserva coche/arboles/particulas.
+[[mod_function_hook]]
+addr = 0x03003118
+mode = "arm"
+note = "fix11 V3D A track pre-projection capture (z-buffer Nx, decline-only)"
+
+[[mod_function_hook]]
+addr = 0x030060BC
+mode = "arm"
+note = "fix11 V3D B objects pre-projection capture (z-buffer Nx, decline-only)"
+
+[[mod_function_hook]]
+addr = 0x030033FC
+mode = "arm"
+note = "fix11 V3D raster entry: host z-buffer render of captured frame"
+
+[[mod_function_hook]]
+addr = 0x030062F0
+mode = "arm"
+note = "fix11 V3D particles entry: scene-only fb snapshot for overlay mask"
+
+# Fix11: spans minimos para que los mod_function_hook de A/raster caigan
+# dentro de un [[code_copy]] declarado (byte-verified IWRAM vivo vs ROM).
+[[code_copy]]
+runtime_start = 0x03003118
+source_start = 0x081FBE58
+size = 0x40
+name = "iwram_v3d_a_preproj"
+note = "fix11 byte-verified V3D A pre-projection block entry"
+
+[[code_copy]]
+runtime_start = 0x030033FC
+source_start = 0x081FC13C
+size = 0x40
+name = "iwram_v3d_raster"
+note = "fix11 byte-verified V3D raster entry"
+
+# VRally3Recomp v1.0.1 parte A - cobertura fin de carreras/rally/campeonato/cross
+# Generado en host-v101-finish desde misses bridged (binario fix10, GBARECOMP_SELFHEAL_RECOMPILE=0).
+# Todos ROM ARM: byte-verificados por construccion (addr en ROM del usuario, modo arm del log).
+# 102 extra_func nuevos; 0 misses ya estaban en title/game.toml.
+
+[[extra_func]]
+addr = 0x0800686C
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x08006880
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x08006888
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x08006890
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x08006894
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x08006898
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x0800689C
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x080068A0
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x080068A4
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x080068A8
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x080068B0
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x080068B8
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x080068C0
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x080068C4
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x080068C8
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x268 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x080068CC
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x267 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x080068D0
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x267 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x080068D4
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x267 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x080068D8
+mode = "arm"
+note = "v1.0.1 multiplayer link conexion / clasificacion cross eb=1, bridged x267 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x080070A0
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x080070C4
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, sweep-08000860.log"
+
+[[extra_func]]
+addr = 0x08007104
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x0800710C
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x08007114
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x08007118
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x0800711C
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x08007120
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x08007124
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x08007128
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x0800712C
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x08007134
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x0800714C
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x08007154
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x08007184
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x08007188
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x376 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x0800719C
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x35 max, crosschain2.log"
+
+[[extra_func]]
+addr = 0x08007214
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x375 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x08007218
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x375 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x0800721C
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x375 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x08007220
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x375 max, crosschain1.log"
+
+[[extra_func]]
+addr = 0x0800746C
+mode = "arm"
+note = "v1.0.1 cross no clasificado / reintentar, bridged x1 max, crosschain2.log"
+
+[[extra_func]]
+addr = 0x0800A034
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, sweep-08000858.log"
+
+[[extra_func]]
+addr = 0x0800A050
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A080
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A088
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A090
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A0C0
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A0C4
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A0C8
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A0CC
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A0D0
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A0D4
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A0D8
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A0F0
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A108
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A110
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A150
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A154
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x192 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A168
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x35 max, crosschain4.log"
+
+[[extra_func]]
+addr = 0x0800A2A4
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x192 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A3D8
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x191 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A3DC
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x191 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A3E0
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x191 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A3E4
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x191 max, crosschain3.log"
+
+[[extra_func]]
+addr = 0x0800A65C
+mode = "arm"
+note = "v1.0.1 cross turbos ganados / mejor salida, bridged x1 max, crosschain4.log"
+
+[[extra_func]]
+addr = 0x0800A878
+mode = "arm"
+note = "v1.0.1 finish ranking rally/campeonato/cross (tipo 1/2/3) + puntos, bridged x1 max, crossrank-final.log"
+
+[[extra_func]]
+addr = 0x0800A904
+mode = "arm"
+note = "v1.0.1 finish ranking rally/campeonato/cross (tipo 1/2/3) + puntos, bridged x1 max, crosschain4.log"
+
+[[extra_func]]
+addr = 0x0800A920
+mode = "arm"
+note = "v1.0.1 finish ranking rally/campeonato/cross (tipo 1/2/3) + puntos, bridged x1 max, chain1.log"
+
+[[extra_func]]
+addr = 0x0800A930
+mode = "arm"
+note = "v1.0.1 finish ranking rally/campeonato/cross (tipo 1/2/3) + puntos, bridged x1 max, rallyrank.log"
+
+[[extra_func]]
+addr = 0x0800B778
+mode = "arm"
+note = "v1.0.1 finish ranking rally/campeonato/cross (tipo 1/2/3) + puntos, bridged x1 max, chain1.log"
+
+[[extra_func]]
+addr = 0x0806D1EC
+mode = "arm"
+note = "v1.0.1 fin campeonato -> elegir equipo, bridged x1 max, champwin-next.log"
+
+[[extra_func]]
+addr = 0x0806D570
+mode = "arm"
+note = "v1.0.1 fin campeonato -> elegir equipo, bridged x1 max, champwin-next.log"
+
+[[extra_func]]
+addr = 0x08075A70
+mode = "arm"
+note = "v1.0.1 cross seleccion licencias / equipo, bridged x1 max, sweep-08000920.log"
+
+[[extra_func]]
+addr = 0x08076760
+mode = "arm"
+note = "v1.0.1 finish harvest, bridged x1 max, ttsweep-080004c0.log"
+
+[[extra_func]]
+addr = 0x08081D38
+mode = "arm"
+note = "v1.0.1 finish harvest, bridged x1 max, ttsweep-080004bc.log"
+
+[[extra_func]]
+addr = 0x0808733C
+mode = "arm"
+note = "v1.0.1 cross seleccion licencias / equipo, bridged x1 max, sweep-0800091c.log"
+
+[[extra_func]]
+addr = 0x08088810
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088850
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000890.log"
+
+[[extra_func]]
+addr = 0x08088890
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-080008bc.log"
+
+[[extra_func]]
+addr = 0x080888D0
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-080008e8.log"
+
+[[extra_func]]
+addr = 0x08088910
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000914.log"
+
+[[extra_func]]
+addr = 0x08088940
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088948
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x0808894C
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088950
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088954
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088958
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x0808895C
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088960
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088968
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088980
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088988
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x080889B8
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x1 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x080889BC
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x60 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x080889C0
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x60 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088AEC
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x60 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088AF0
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x60 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088B1C
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x60 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088B20
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x59 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088B24
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x59 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088B28
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x59 max, sweep-08000864.log"
+
+[[extra_func]]
+addr = 0x08088B2C
+mode = "arm"
+note = "v1.0.1 cross nueva licencia / todas las licencias, bridged x59 max, sweep-08000864.log"

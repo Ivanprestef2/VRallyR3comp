@@ -1,0 +1,2219 @@
+diff --git a/cmake/GbaBuildProfile.cmake b/cmake/GbaBuildProfile.cmake
+index eec242d..5198872 100644
+--- a/cmake/GbaBuildProfile.cmake
++++ b/cmake/GbaBuildProfile.cmake
+@@ -83,7 +83,15 @@ elseif(_gba_android)
+         set(GBARECOMP_PICTURE_BACKEND native-gpu CACHE STRING "Experimental Android native GPU picture path" FORCE)
+     endif()
+ elseif(GBARECOMP_PICTURE_BACKEND STREQUAL lle OR GBARECOMP_PICTURE_BACKEND STREQUAL android-legacy)
+-    set(GBARECOMP_PICTURE_BACKEND native-gpu CACHE STRING "Native picture backend" FORCE)
++    # Explicit opt-in lets a desktop host build exercise the exact Android
++    # legacy scanline picture path (host verification of Android-only
++    # presentation seams); default desktop policy is unchanged.
++    option(GBARECOMP_ALLOW_DESKTOP_LEGACY_PICTURE
++        "Allow android-legacy picture backend on desktop (host verification)" OFF)
++    if(NOT (GBARECOMP_ALLOW_DESKTOP_LEGACY_PICTURE AND
++            GBARECOMP_PICTURE_BACKEND STREQUAL android-legacy))
++        set(GBARECOMP_PICTURE_BACKEND native-gpu CACHE STRING "Native picture backend" FORCE)
++    endif()
+ endif()
+ if(NOT GBARECOMP_PICTURE_BACKEND MATCHES "^(native-gpu|android-legacy|lle)$")
+     message(FATAL_ERROR "Desktop graphics require native-gpu; Android uses GBARECOMP_ANDROID_GRAPHICS, and lle follows the named execution profile")
+diff --git a/platform/android/java/org/gbarecomp/GbaSetupActivity.java b/platform/android/java/org/gbarecomp/GbaSetupActivity.java
+index 3f9a216..21c22ec 100644
+--- a/platform/android/java/org/gbarecomp/GbaSetupActivity.java
++++ b/platform/android/java/org/gbarecomp/GbaSetupActivity.java
+@@ -50,6 +50,7 @@ public class GbaSetupActivity extends Activity {
+     private static final int PICK_ROM = 1002;
+     private static final int IMPORT_SAVE = 1003;
+     private static final int EXPORT_SAVE = 1004;
++    private static final int EXPORT_CRASH_LOG = 1005;
+     private static final String SETUP_PREFERENCES = "setup";
+     private static final String SKIP_LAUNCHER_ON_BOOT = "skip_launcher_on_boot";
+     private static final long BIOS_SIZE = 16 * 1024;
+@@ -97,7 +98,8 @@ public class GbaSetupActivity extends Activity {
+         boolean manageSave = getIntent().getBooleanExtra(EXTRA_MANAGE_SAVE, false);
+         if (saves != null) installSaveShortcut();
+         if (!manageSave && hasBundledPrivateAssets()) {
+-            startActivity(new Intent(this, gameActivityClass()));
++            writeSessionMarker();
++        startActivity(new Intent(this, gameActivityClass()));
+             finish();
+             return;
+         }
+@@ -111,7 +113,8 @@ public class GbaSetupActivity extends Activity {
+         if (manageSave) return;
+         if (!ready()) return;
+         if (getIntent().getBooleanExtra(EXTRA_AUTOSTART, false)) {
+-            startActivity(new Intent(this, gameActivityClass()));
++            writeSessionMarker();
++        startActivity(new Intent(this, gameActivityClass()));
+         } else if (skipLauncherOnBoot()) {
+             launchGame();
+         }
+@@ -159,6 +162,10 @@ public class GbaSetupActivity extends Activity {
+             transferSave(requestCode, data.getData());
+             return;
+         }
++        if (requestCode == EXPORT_CRASH_LOG) {
++            exportCrashLog(data.getData());
++            return;
++        }
+         if (requestCode != PICK_BIOS && requestCode != PICK_ROM) return;
+         final boolean bios = requestCode == PICK_BIOS;
+         final Uri uri = data.getData();
+@@ -278,6 +285,30 @@ public class GbaSetupActivity extends Activity {
+             root.addView(card, margins(-1, -2, 0, dp(6), 0, dp(6)));
+         }
+ 
++        {
++            File crashLog = crashLogFile();
++            LinearLayout card = assetCard("!", "Crash log",
++                crashLog != null
++                    ? "The game stopped unexpectedly. View the last error here or " +
++                      "export the log to Downloads to share it."
++                    : "No crash has been recorded yet. This section is always " +
++                      "here: if the game hangs or stops, come back and view or " +
++                      "export the log.");
++            Button viewLog = actionButton("VIEW LAST ERROR");
++            viewLog.setOnClickListener(view -> showError("Last error", crashLogTail()));
++            card.addView(viewLog, margins(-1, dp(48), 0, dp(4), 0, 0));
++            Button exportLog = actionButton("EXPORT LOG TO DOWNLOADS…");
++            exportLog.setOnClickListener(view -> {
++                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
++                intent.addCategory(Intent.CATEGORY_OPENABLE);
++                intent.setType("text/plain");
++                intent.putExtra(Intent.EXTRA_TITLE, "vrally3-crash.log");
++                startActivityForResult(intent, EXPORT_CRASH_LOG);
++            });
++            card.addView(exportLog, margins(-1, dp(48), 0, dp(4), 0, 0));
++            root.addView(card, margins(-1, -2, 0, dp(6), 0, dp(6)));
++        }
++
+         infoStatus = text("", 13, Color.rgb(177, 187, 216));
+         infoStatus.setGravity(Gravity.CENTER);
+         root.addView(infoStatus, margins(-1, -2, 0, 0, 0, dp(6)));
+@@ -494,15 +525,103 @@ public class GbaSetupActivity extends Activity {
+         });
+     }
+ 
++    private File crashLogFile() {
++        File external = getExternalFilesDir(null);
++        if (external != null) {
++            File log = new File(external, "vrally3-crash.log");
++            if (log.isFile() && log.length() > 0) return log;
++        }
++        File internal = new File(getFilesDir(), "vrally3-crash.log");
++        return internal.isFile() && internal.length() > 0 ? internal : null;
++    }
++
++    private String crashLogTail() {
++        File log = crashLogFile();
++        if (log == null) return "No crash log found yet. If the game hung, " +
++            "the last session marker is exported instead.";
++        try (FileInputStream input = new FileInputStream(log)) {
++            long skip = Math.max(0, log.length() - 6000);
++            long skipped = 0;
++            while (skipped < skip) {
++                long n = input.skip(skip - skipped);
++                if (n <= 0) break;
++                skipped += n;
++            }
++            byte[] data = new byte[(int) Math.min(6000, log.length())];
++            int total = 0;
++            int read;
++            while (total < data.length &&
++                   (read = input.read(data, total, data.length - total)) > 0) {
++                total += read;
++            }
++            return new String(data, 0, total, "UTF-8");
++        } catch (Exception error) {
++            return "Could not read crash log: " + error.getMessage();
++        }
++    }
++
++    private void exportCrashLog(Uri uri) {
++        worker.execute(() -> {
++            try {
++                File log = crashLogFile();
++                if (log == null) {
++                    try (OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
++                        if (output == null) throw new IOException("Android could not create the export.");
++                        output.write(("No crash log was recorded.\n" +
++                            "The game may have hung without aborting, or no " +
++                            "session has run yet.\n").getBytes("UTF-8"));
++                        output.flush();
++                    }
++                    runOnUiThread(() -> showError("Log exported",
++                        "No crash was recorded; a note was saved instead."));
++                    return;
++                }
++                try (InputStream input = new FileInputStream(log);
++                     OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
++                    if (output == null) throw new IOException("Android could not create the export.");
++                    byte[] buffer = new byte[8192];
++                    int read;
++                    while ((read = input.read(buffer)) > 0) output.write(buffer, 0, read);
++                    output.flush();
++                }
++                runOnUiThread(() -> showError("Crash log exported",
++                    "vrally3-crash.log was saved to the location you chose."));
++            } catch (Exception error) {
++                runOnUiThread(() -> showError("Log not exported", error.getMessage()));
++            }
++        });
++    }
++
+     private void launchGame() {
+         if (!ready() || busy) return;
+         getSharedPreferences(SETUP_PREFERENCES, MODE_PRIVATE).edit()
+             .putBoolean(SKIP_LAUNCHER_ON_BOOT,
+                 skipLauncherCheck == null || skipLauncherCheck.isChecked())
+             .apply();
++        writeSessionMarker();
+         startActivity(new Intent(this, gameActivityClass()));
+     }
+ 
++    private void writeSessionMarker() {
++        String marker = "session_started=" + System.currentTimeMillis() + "\n" +
++            "If this is the last line, the game hung or was killed " +
++            "without recording a crash.\n";
++        try {
++            File external = getExternalFilesDir(null);
++            if (external != null) {
++                try (java.io.FileOutputStream out =
++                         new java.io.FileOutputStream(new File(external, "vrally3-crash.log"))) {
++                    out.write(marker.getBytes("UTF-8"));
++                }
++            }
++            try (java.io.FileOutputStream out =
++                     new java.io.FileOutputStream(new File(getFilesDir(), "vrally3-crash.log"))) {
++                out.write(marker.getBytes("UTF-8"));
++            }
++        } catch (Exception ignored) {
++        }
++    }
++
+     private boolean skipLauncherOnBoot() {
+         return getSharedPreferences(SETUP_PREFERENCES, MODE_PRIVATE)
+             .getBoolean(SKIP_LAUNCHER_ON_BOOT, true);
+diff --git a/src/gba/gba_high_resolution.cpp b/src/gba/gba_high_resolution.cpp
+index 59d8264..74a907e 100644
+--- a/src/gba/gba_high_resolution.cpp
++++ b/src/gba/gba_high_resolution.cpp
+@@ -105,6 +105,7 @@ void GbaHighResolutionFrame::configure(unsigned width, unsigned height) {
+         throw std::invalid_argument("invalid high-resolution presentation dimensions");
+     width_ = width; height_ = height;
+     top_.resize(width); second_.resize(width); windows_.resize(width); black_.resize(width);
++    host_columns_.assign(width, 0);
+     written_.resize(height);
+     if (!deferred_) {
+         work_.resize(rgb888_size(width, height, scale_));
+@@ -131,16 +132,22 @@ void GbaHighResolutionFrame::begin_frame() {
+ }
+ bool GbaHighResolutionFrame::begin_line(int y, unsigned ox, unsigned oy,
+     uint16_t dispcnt, const uint8_t* io, const uint8_t* vram, const uint8_t* pal,
+-    HighResolutionAffineProvider provider, bool filter) {
++    HighResolutionAffineProvider provider, bool filter,
++    const HostBitmapLayer* host_bitmap) {
+     GBA_RENDER_PHASE_BEGIN(profile, HdInput);
+     selected_ = 0; affine_ = {};
+-    if (!provider || y < 0 || y >= 160 || (dispcnt & 0x80)) {
++    host_ = HostBitmapLayer{}; host_y_ = -1; host_base_ = 0;
++    std::fill(host_columns_.begin(), host_columns_.end(), 0);
++    const bool host_ok = host_bitmap && host_bitmap->colors &&
++        host_bitmap->mask && host_bitmap->scale >= 1 &&
++        host_bitmap->scale <= int(kMaxScale) && width_ == 240 && height_ == 160;
++    if (y < 0 || y >= 160 || (dispcnt & 0x80) || (!provider && !host_ok)) {
+         previous_ = {}; return false;
+     }
+     const unsigned mode = dispcnt & 7;
+     for (unsigned i = 0; i < 2; ++i) {
+         const unsigned layer = 2 + i;
+-        if (!(dispcnt & (0x100u << layer)) ||
++        if (!provider || !(dispcnt & (0x100u << layer)) ||
+             !(mode == 2 || (mode == 1 && layer == 2)) || !provider(layer, y)) {
+             previous_[i] = {}; continue;
+         }
+@@ -166,8 +173,9 @@ bool GbaHighResolutionFrame::begin_line(int y, unsigned ox, unsigned oy,
+         previous_[i] = a;
+         selected_ |= 1u << layer;
+     }
+-    if (!selected_) return false;
+-    ++affine_lines_;
++    if (!selected_ && !host_ok) return false;
++    if (selected_) ++affine_lines_;
++    if (host_ok) { host_ = *host_bitmap; host_y_ = y; }
+     ox_ = ox; row_ = unsigned(y + int(oy));
+     vram_ = vram; pal_ = pal; filter_ = filter;
+     bldcnt_ = u16(io + 0x50); alpha_ = u16(io + 0x52);
+@@ -277,6 +285,22 @@ void GbaHighResolutionFrame::resolve() {
+         job.bldcnt = bldcnt_; job.alpha = alpha_; job.brightness = brightness_;
+         job.filter = filter_; job.affine = affine_; job.palette = palette_;
+         job.top = top_; job.second = second_; job.windows = windows_; job.black = black_;
++        job.host_scale = 0; job.host_colors.clear(); job.host_mask.clear();
++        job.host_columns.clear();
++        if (host_.colors && host_y_ >= 0) {
++            // Copy this native row at host scale; the title may publish a
++            // newer frame before the deferred job is rendered.
++            const unsigned hs = unsigned(host_.scale);
++            const size_t row_px = size_t(240) * hs;
++            const size_t base = size_t(host_y_) * hs * row_px;
++            job.host_scale = host_.scale; job.host_key = host_key_;
++            job.host_layer = host_layer_; job.host_row = host_y_;
++            job.host_colors.assign(host_.colors + base,
++                                   host_.colors + base + row_px * hs);
++            job.host_mask.assign(host_.mask + base,
++                                 host_.mask + base + row_px * hs);
++            job.host_columns = host_columns_;
++        }
+         for (unsigned i = 0; i < 2; ++i)
+             job.surfaces[i] = affine_[i].active ? surfaces_[i].publish() : nullptr;
+         ++captured_lines_;
+@@ -310,6 +334,37 @@ void GbaHighResolutionFrame::resolve_prepared() {
+         }
+         auto* dst = work_.data() + size_t(row_ * scale_ + sy) * width() * 3;
+         for (unsigned x = 0; x < width_; ++x) {
++            // Host bitmap fast path: no affine layer, the host candidate is
++            // in front of every native candidate and no color effect reads
++            // beneath it, so subpixels are host color or the native top
++            // (mask hole) with no candidate-stack rebuild per subpixel.
++            if (host_.colors && host_y_ >= 0 && !black_[x] &&
++                x < host_columns_.size() && host_columns_[x] &&
++                (windows_[x] & (1u << host_layer_)) &&
++                !affine_[0].active && !affine_[1].active &&
++                top_[x].key > host_key_ &&
++                (!second_[x].valid || second_[x].key > host_key_) &&
++                blend::select((bldcnt_ >> 6) & 3u,
++                              (windows_[x] & 0x20) &&
++                                  (bldcnt_ & (1u << host_layer_)),
++                              false,
++                              second_[x].valid && second_[x].target2) ==
++                    blend::Op::None) {
++                const unsigned hs = unsigned(host_.scale);
++                const unsigned hy = unsigned(host_y_) * hs + sy * hs / scale_;
++                const size_t row_at = size_t(hy) * 240 * hs - host_base_;
++                uint8_t top_rgb[3];
++                write_color(top_rgb, top_[x], second_[x]);
++                for (unsigned sx = 0; sx < scale_; ++sx, dst += 3) {
++                    const unsigned hx = unsigned(x) * hs + sx * hs / scale_;
++                    if (host_.mask[row_at + hx])
++                        color::to_rgb888(host_.colors[row_at + hx], dst);
++                    else
++                        std::memcpy(dst, top_rgb, 3);
++                }
++                for (auto& r : rows) { r.u += r.pa; r.v += r.pc; }
++                continue;
++            }
+ #if defined(GBARECOMP_HD_SAMPLER_HLE)
+             // Native HUD/OBJ pixels cover a whole output block. If no affine
+             // layer can reach the winner (or its required alpha source),
+@@ -318,6 +373,9 @@ void GbaHighResolutionFrame::resolve_prepared() {
+             const Pixel& base = top_[x];
+             const unsigned effect = (bldcnt_ >> 6) & 3u;
+             bool fixed = !blend::needs_second(effect, base.target1, base.semi);
++            if (host_.colors && x < host_columns_.size() && host_columns_[x] &&
++                host_key_ < base.key)
++                fixed = false;
+             for (unsigned i = 0; fixed && i < 2; ++i) {
+                 const auto& a = affine_[i];
+                 if (a.active && (windows_[x] & (1u << (i + 2))) &&
+@@ -347,6 +405,20 @@ void GbaHighResolutionFrame::resolve_prepared() {
+                         bool((windows_[x] & 0x20) && (bldcnt_ & (1u << layer))),
+                         bool(bldcnt_ & (0x100u << layer)), true});
+                 }
++                if (host_.colors && host_y_ >= 0 &&
++                    x < host_columns_.size() && host_columns_[x] &&
++                    (windows_[x] & (1u << host_layer_))) {
++                    const unsigned hs = unsigned(host_.scale);
++                    const unsigned hx = unsigned(x) * hs + sx * hs / scale_;
++                    const unsigned hy = unsigned(host_y_) * hs + sy * hs / scale_;
++                    const size_t at = size_t(hy) * 240 * hs + hx - host_base_;
++                    if (host_.mask[at])
++                        insert(top, second, {host_.colors[at], host_key_,
++                            host_layer_,
++                            bool((windows_[x] & 0x20) &&
++                                 (bldcnt_ & (1u << host_layer_))),
++                            bool(bldcnt_ & (0x100u << host_layer_)), true});
++                }
+                 write_color(dst, top, second);
+             }
+             for (auto& r : rows) { r.u += r.pa; r.v += r.pc; }
+@@ -358,6 +430,7 @@ bool GbaHighResolutionFrame::try_render_native_line(uint8_t* dst,uint16_t dispcn
+     const unsigned mode=dispcnt&7;
+     const unsigned native_affine=((dispcnt>>8)&15)&(mode==1 ? 4u : mode==2 ? 12u : 0u);
+     if (!dst || !deferred_ || width_!=240 || height_!=160 || ox_!=0 ||
++        host_.colors ||
+         !native_affine || (selected_&native_affine)!=native_affine ||
+         !pending_jobs_ || row_>=pending_jobs_->lines.size() ||
+         pending_jobs_->lines[row_].kind!=LineJob::AffineLine) return false;
+@@ -469,6 +542,25 @@ std::vector<uint8_t> GbaHighResolutionFrame::render_jobs(const DrawFrame& frame)
+         renderer.affine_ = job.affine; renderer.palette_ = job.palette;
+         renderer.top_ = job.top; renderer.second_ = job.second;
+         renderer.windows_ = job.windows; renderer.black_ = job.black;
++        renderer.host_ = HostBitmapLayer{}; renderer.host_y_ = -1;
++        renderer.host_columns_.assign(frame.width, 0);
++        if (job.host_scale >= 1 && frame.width == 240) {
++            const unsigned hs = unsigned(job.host_scale);
++            const size_t row_px = size_t(240) * hs;
++            if (job.host_colors.size() != row_px * hs ||
++                job.host_mask.size() != row_px * hs ||
++                job.host_columns.size() != frame.width ||
++                job.host_row < 0 || job.host_row >= 160)
++                throw std::invalid_argument("invalid HD host bitmap row");
++            renderer.host_base_ = size_t(job.host_row) * hs * row_px;
++            renderer.host_.colors = job.host_colors.data();
++            renderer.host_.mask = job.host_mask.data();
++            renderer.host_.scale = job.host_scale;
++            renderer.host_y_ = job.host_row;
++            renderer.host_key_ = job.host_key;
++            renderer.host_layer_ = job.host_layer;
++            renderer.host_columns_ = job.host_columns;
++        }
+         for (unsigned i = 0; i < 256; ++i) {
+             const uint16_t c = job.palette[i];
+             renderer.filter_palette_[i] = (c & 31) | (uint64_t((c >> 5) & 31) << 21) |
+diff --git a/src/gba/gba_high_resolution.h b/src/gba/gba_high_resolution.h
+index 05df35d..7a1aec4 100644
+--- a/src/gba/gba_high_resolution.h
++++ b/src/gba/gba_high_resolution.h
+@@ -10,6 +10,24 @@ namespace gba {
+ // Title authorization is read-only and evaluated at the real raster boundary.
+ using HighResolutionAffineProvider = bool (*)(int bg, int screen_y);
+ 
++// A title-rendered replacement for a Mode 4 bitmap BG, at its own integer
++// scale over the native 240x160 screen (e.g. a software 3D engine whose
++// polygons the title re-renders host-side with a z-buffer). colors/mask are
++// (240*scale) x (160*scale), row-major; mask 0 = guest pixel stands.
++// scene_index is the guest bitmap as the title's own scene pass left it
++// (240x160 palette indices): the PPU only substitutes a native pixel whose
++// live guest index still equals scene_index, so anything the guest drew
++// over the scene afterwards (billboards, particles, car) is preserved
++// exactly as authored. The provider is consulted per scanline with the
++// DISPCNT frame page; returning 0 leaves the guest bitmap untouched.
++struct HostBitmapLayer {
++    const uint16_t* colors = nullptr;      // RGB555, (240*scale)x(160*scale)
++    const uint8_t* mask = nullptr;         // same extent, nonzero = covered
++    const uint8_t* scene_index = nullptr;  // 240x160 guest palette indices
++    int scale = 0;
++};
++using HostBitmapProvider = int (*)(int page, HostBitmapLayer* out);
++
+ // Downstream presentation only. Native layers retain their authored pixels;
+ // approved affine BGs are sampled again at fractional output coordinates and
+ // inserted into the same priority/window/blend stack. No guest state is owned
+@@ -26,7 +44,19 @@ public:
+     void begin_frame();
+     bool begin_line(int y, unsigned ox, unsigned oy, uint16_t dispcnt,
+                     const uint8_t* io, const uint8_t* vram, const uint8_t* pal,
+-                    HighResolutionAffineProvider provider, bool filter);
++                    HighResolutionAffineProvider provider, bool filter,
++                    const HostBitmapLayer* host_bitmap = nullptr);
++    // The PPU marks native columns where the host bitmap replaces the guest
++    // bitmap BG (same priority key/layer as that BG); resolve() then inserts
++    // the host subpixels into the candidate stack at that key, so OBJ,
++    // windows and blending keep their hardware order.
++    void mark_host_column(unsigned x, int key, uint8_t layer) {
++        if (x < host_columns_.size()) {
++            host_columns_[x] = 1;
++            host_key_ = key;
++            host_layer_ = layer;
++        }
++    }
+     void window(unsigned x, uint8_t control);
+     void submit(unsigned x, uint16_t color, int key, uint8_t layer,
+                 bool target1, bool target2, bool semi = false);
+@@ -83,6 +113,13 @@ public:
+         std::array<uint16_t, 256> palette{};
+         std::vector<Pixel> top, second;
+         std::vector<uint8_t> windows, black, native_rgb;
++        // Host bitmap row (deferred copy): colors/mask for this native row
++        // at host_scale, plus the marked native columns. Empty = none.
++        int host_scale = 0, host_key = 0;
++        uint8_t host_layer = 2;
++        int host_row = 0; // native y the copied row belongs to
++        std::vector<uint16_t> host_colors;
++        std::vector<uint8_t> host_mask, host_columns;
+     };
+     struct DrawFrame {
+         unsigned width = 0, height = 0, scale = 0;
+@@ -125,6 +162,14 @@ private:
+     std::array<uint64_t, 256> filter_palette_{};
+     std::vector<Pixel> top_, second_;
+     std::vector<uint8_t> windows_, black_, written_, work_, latched_, scratch_;
++    // Host bitmap layer for the line being prepared (borrowed pointers,
++    // valid until resolve(); deferred jobs copy the row). host_y_ is the
++    // native scanline, host_columns_ the PPU-marked native columns.
++    HostBitmapLayer host_{};
++    std::size_t host_base_ = 0; // deferred row copy: index of host_y_ row
++    int host_y_ = -1, host_key_ = 0;
++    uint8_t host_layer_ = 2;
++    std::vector<uint8_t> host_columns_;
+     unsigned written_lines_ = 0;
+     uint64_t frames_ = 0, affine_lines_ = 0, samples_ = 0;
+     uint64_t canonical_shared_lines_ = 0;
+diff --git a/src/gba/gba_ppu.cpp b/src/gba/gba_ppu.cpp
+index 21c210b..741343e 100644
+--- a/src/gba/gba_ppu.cpp
++++ b/src/gba/gba_ppu.cpp
+@@ -76,7 +76,11 @@ extern "C" int (*g_ws_obj_window_x_provider)(int, int, int*) = nullptr;
+ extern "C" int (*g_ws_obj_attr_y_provider)(int, std::uint16_t,
+                                             std::uint16_t, std::uint16_t,
+                                             int*) = nullptr;
++extern "C" int g_ws_obj_attr_y_provider_native = 0;
+ extern "C" const WsMarginObjPixel* (*g_ws_obj_margin_provider)(int, int*, int*) = nullptr;
++// Title-rendered Mode 4 bitmap replacement (see HostBitmapLayer). Null =
++// guest bitmap exactly as authored, in native and HD composition alike.
++extern "C" HostBitmapProvider g_host_bitmap_provider = nullptr;
+ 
+ namespace {
+ struct ReadOnlyWideBgProviders {
+@@ -91,6 +95,38 @@ struct ReadOnlyWideBgProviders {
+     }
+ };
+ ReadOnlyWideBgProviders read_only_wide_bg;
++
++// Host bitmap layer for this scanline, or an empty layer. Identity
++// transform only: the layer is authored in native screen space.
++HostBitmapLayer host_bitmap_for_line(uint16_t dispcnt, int32_t pa, int32_t pb,
++                                     int32_t pc, int32_t pd, int32_t refx,
++                                     int32_t refy) {
++    HostBitmapLayer layer{};
++    if (!g_host_bitmap_provider || (dispcnt & 7u) != 4u ||
++        pa != 256 || pd != 256 || pb != 0 || pc != 0 || refx != 0 || refy != 0)
++        return layer;
++    if (!g_host_bitmap_provider((dispcnt >> 4) & 1u, &layer) ||
++        !layer.colors || !layer.mask || !layer.scene_index ||
++        layer.scale < 1 || layer.scale > 128)
++        return HostBitmapLayer{};
++    return layer;
++}
++// Native-resolution sample of the host layer at (tex_x, tex_y): the centre
++// subpixel. Returns false when the guest pixel stands: host mask empty
++// there, or the live guest index differs from the scene snapshot (the
++// guest drew an overlay over its own scene at this pixel).
++bool host_bitmap_native_sample(const HostBitmapLayer& layer, int tex_x,
++                               int tex_y, uint8_t guest_index,
++                               uint16_t* color) {
++    if (!layer.colors) return false;
++    if (guest_index != layer.scene_index[tex_y * 240 + tex_x]) return false;
++    const int s = layer.scale;
++    const size_t at = size_t(tex_y * s + s / 2) * size_t(240 * s) +
++                      size_t(tex_x * s + s / 2);
++    if (!layer.mask[at]) return false;
++    *color = layer.colors[at];
++    return true;
++}
+ }
+ 
+ void publish_read_only_wide_bg_providers(WsBgXRowProvider x_rows,
+@@ -1202,6 +1238,8 @@ void render_scanline_impl(uint8_t* rgb,
+         int32_t refy = read_s28_ref(io, 0x2C);
+         int32_t xt = refx + static_cast<int32_t>(y) * pb;
+         int32_t yt = refy + static_cast<int32_t>(y) * pd;
++        const HostBitmapLayer host =
++            host_bitmap_for_line(dispcnt, pa, pb, pc, pd, refx, refy);
+         for (uint32_t x = 0; x < kScreenWidth; ++x) {
+             int32_t tex_x = xt >> 8;
+             int32_t tex_y = yt >> 8;
+@@ -1219,8 +1257,11 @@ void render_scanline_impl(uint8_t* rgb,
+                 color = load_u16_le(&vram[off]);
+             } else {
+                 uint8_t pal_idx = vram[off];
+-                if (pal_idx == 0) continue;
+-                color = load_u16_le(&pal[pal_idx * 2]);
++                if (!host_bitmap_native_sample(host, tex_x, tex_y, pal_idx,
++                                               &color)) {
++                    if (pal_idx == 0) continue;
++                    color = load_u16_le(&pal[pal_idx * 2]);
++                }
+             }
+             submit(x, color,
+                    static_cast<int>(bg_priority * 256 + 128 + layer),
+@@ -1363,6 +1404,12 @@ void render_scanline_impl(uint8_t* rgb,
+         int sx = static_cast<int>(attr1 & 0x1FFu);
+         if (sy >= 160) sy -= 256;
+         if (sx & 0x100) sx -= 0x200;
++        if (g_ws_obj_attr_y_provider_native && g_ws_obj_attr_y_provider) {
++            int authored_sy = sy;
++            if (g_ws_obj_attr_y_provider(idx, attr0, attr1, attr2,
++                                         &authored_sy))
++                sy = authored_sy;
++        }
+         bool color256 = (attr0 & 0x2000u) != 0;
+         uint32_t tile_num = attr2 & 0x3FFu;
+         if (bg_mode >= 3 && tile_num < 512u) return;
+@@ -2292,13 +2339,15 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
+                      static_cast<int32_t>(-static_cast<int>(ox)) * pa;
+         int32_t yt = refy + static_cast<int32_t>(y) * pd +
+                      static_cast<int32_t>(-static_cast<int>(ox)) * pc;
++        const HostBitmapLayer host =
++            host_bitmap_for_line(dispcnt, pa, pb, pc, pd, refx, refy);
++        const int key = static_cast<int>(bg_priority * 256 + 128 + layer);
+         for (uint32_t x = 0; x < out_w; ++x) {
+             int32_t tex_x = xt >> 8;
+             int32_t tex_y = yt >> 8;
+             xt += pa;
+             yt += pc;
+-            if (!useful(x, static_cast<int>(bg_priority * 256 + 128 + layer)) ||
+-                !layer_enabled(x, layer)) continue;
++            if (!useful(x, key) || !layer_enabled(x, layer)) continue;
+             if (tex_x < 0 || tex_x >= bmp_w || tex_y < 0 || tex_y >= bmp_h)
+                 continue;
+             const uint32_t off = frame_base +
+@@ -2306,16 +2355,43 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
+                  static_cast<uint32_t>(tex_x)) * bpp;
+             if (off + bpp > 96u * 1024u) continue;
+             uint16_t color;
++            bool host_column = false;
+             if (direct) {
+                 color = load_u16_le(&vram[off]);
+             } else {
+                 uint8_t pal_idx = vram[off];
+-                if (pal_idx == 0) continue;
+-                color = load_u16_le(&pal[pal_idx * 2]);
++                // Guest overlay over its own scene (billboard/particle/car)
++                // keeps the guest pixel; otherwise the host layer replaces
++                // this column (per-subpixel mask in HD, centre sample here).
++                host_column = host.colors &&
++                    pal_idx == host.scene_index[tex_y * 240 + tex_x];
++                if (host_column && hd && out_w == kVanW)
++                    hd->mark_host_column(x, key, static_cast<uint8_t>(layer));
++                if (!host_bitmap_native_sample(host, tex_x, tex_y, pal_idx,
++                                               &color)) {
++                    if (pal_idx == 0) continue;
++                    color = load_u16_le(&pal[pal_idx * 2]);
++                }
+             }
+-            submit(x, color,
+-                   static_cast<int>(bg_priority * 256 + 128 + layer),
+-                   static_cast<uint8_t>(layer),
++            if (host_column && hd && out_w == kVanW) {
++                // Native candidate only: the HD stack gets the host
++                // subpixels in resolve(), not this centre sample (same key
++                // would shadow them in the candidate merge).
++                PixelCandidate cand;
++                cand.color = color;
++#if !defined(GBARECOMP_SCANLINE_HLE)
++                to_rgb888(color, cand.rgb);
++#endif
++                cand.key = key;
++                cand.layer = static_cast<uint8_t>(layer);
++                cand.target1 = blend_enabled(x) &&
++                    ((first_targets & (1u << layer)) != 0);
++                cand.target2 = (second_targets & (1u << layer)) != 0;
++                cand.valid = true;
++                blend::insert(top[x], second[x], cand);
++                continue;
++            }
++            submit(x, color, key, static_cast<uint8_t>(layer),
+                    blend_enabled(x) && ((first_targets & (1u << layer)) != 0),
+                    (second_targets & (1u << layer)) != 0);
+         }
+@@ -2848,7 +2924,7 @@ GbaNativeDrawFrame::RowPolicy capture_native_policy(
+         auto& object=row.objects[index];object.captured=true;
+         const int raw_x=a1&511;int sx=(raw_x&256)?raw_x-512:raw_x,sy=a0&255;
+         if(sy>=160)sy-=256;
+-        object.authored_y=wide && g_ws_obj_attr_y_provider && g_ws_obj_attr_y_provider(index,a0,a1,a2,&sy);
++        object.authored_y=(wide || g_ws_obj_attr_y_provider_native) && g_ws_obj_attr_y_provider && g_ws_obj_attr_y_provider(index,a0,a1,a2,&sy);
+         if(!native_row && !object.authored_y){object.enabled=false;continue;}
+         if(wide) {
+             int mapped=raw_x;
+@@ -3278,11 +3354,19 @@ void GbaPpu::render_scanline(uint32_t y,
+     // The enhanced surface consumes only published raster inputs. Its tile
+     // stack and history never replace native pixels or advance device time.
+     GbaHighResolutionFrame* hd = high_resolution_.get();
++    const HostBitmapLayer host_layer = hd && !view_expanded()
++        ? host_bitmap_for_line(dispcnt, read_s16(affine_io.data(), 0x20),
++              read_s16(affine_io.data(), 0x22), read_s16(affine_io.data(), 0x24),
++              read_s16(affine_io.data(), 0x26),
++              read_s28_ref(affine_io.data(), 0x28),
++              read_s28_ref(affine_io.data(), 0x2C))
++        : HostBitmapLayer{};
+     const bool hd_line = hd && hd->begin_line(int(y), extra_left_, extra_top_,
+         dispcnt, affine_io.data(), vram, pal,
+         foreign_presentation_internal::background() ||
+         foreign_presentation_internal::screen_overlay() ? nullptr : high_resolution_provider_,
+-        g_ws_affine_filter_enabled != 0);
++        g_ws_affine_filter_enabled != 0,
++        host_layer.colors ? &host_layer : nullptr);
+     if (!view_expanded()) {
+         // Canonical and enhanced pixels can share preparation when the latter
+         // has no presentation-only coordinate/content policy. Their outputs
+@@ -3298,6 +3382,20 @@ void GbaPpu::render_scanline(uint32_t y,
+                 affine_io.data(),vram,oam,pal,render_width(),0,0,hd,&native_equivalent);
+             if (native_equivalent && hd->try_render_native_line(work_fb_.data()+y*kScreenWidth*3,dispcnt)) return;
+         }
++        if (hd_line && host_layer.colors && !shared &&
++            !foreign_presentation_internal::background() &&
++            !foreign_presentation_internal::obj_focus() &&
++            !foreign_presentation_internal::screen_overlay()) {
++            // Host bitmap line: the wide compositor's native row already
++            // carries the same substitution and OBJ order as the canonical
++            // compositor, so reuse it instead of composing the line twice.
++            render_scanline_wide(hd->native_scratch(), int(y), dispcnt,
++                affine_io.data(), vram, oam, pal, render_width(), 0, 0, hd);
++            std::memcpy(work_fb_.data() + y * kScreenWidth * 3,
++                        hd->native_scratch() + y * kScreenWidth * 3,
++                        kScreenWidth * 3);
++            return;
++        }
+         render_scanline_internal(work_fb_.data(), y, dispcnt,
+                                  affine_io.data(), vram, oam, pal,
+                                  kScreenWidth, kScreenHeight);
+diff --git a/src/gba/gba_ppu.h b/src/gba/gba_ppu.h
+index 8f26130..f035a45 100644
+--- a/src/gba/gba_ppu.h
++++ b/src/gba/gba_ppu.h
+@@ -395,6 +395,13 @@ extern "C" int (*g_ws_obj_attr_y_provider)(int oam_index,
+                                             std::uint16_t attr1,
+                                             std::uint16_t attr2,
+                                             int* out_y);
++// Opt-in: also consult g_ws_obj_attr_y_provider for native-width frames.
++// Default 0 keeps the provider expanded-view-only, so established titles
++// are unchanged. A title that crops the native frame for presentation
++// (anamorphic widescreen) sets this to relocate screen-space HUD sprites
++// into the visible band without touching guest OAM; the provider itself
++// decides per scene and returns 0 to leave a sprite where hardware put it.
++extern "C" int g_ws_obj_attr_y_provider_native;
+ // Opt-in policy for expanded rendering: when nonzero, OBJ pixels are clipped
+ // to the native 240px viewport so sprites the guest parked just off-screen
+ // (signed 9-bit X idiom) never appear inside widescreen margins. The OBJ x
+@@ -424,4 +431,12 @@ struct WsMarginObjPixel {
+ extern "C" const WsMarginObjPixel* (*g_ws_obj_margin_provider)(
+     int screen_y, int* hardware_left, int* width);
+ 
++// Title-rendered replacement for the Mode 4 bitmap BG (HostBitmapLayer in
++// gba_high_resolution.h). Consulted per scanline with the DISPCNT frame
++// page in native and HD composition; null (default) keeps the guest bitmap
++// byte-identical. Only identity-transform Mode 4 lines are substituted,
++// and only where the live guest index still equals the layer's scene_index
++// (guest overlays drawn over the scene are preserved).
++extern "C" HostBitmapProvider g_host_bitmap_provider;
++
+ }  // namespace gba
+diff --git a/src/recompile/ram_templates.cpp b/src/recompile/ram_templates.cpp
+index 94c0a87..a80d46f 100644
+--- a/src/recompile/ram_templates.cpp
++++ b/src/recompile/ram_templates.cpp
+@@ -246,6 +246,43 @@ std::vector<RamCodeTemplate> collect_ram_code_templates(
+             }
+         }
+     }
++    // Local fix6: several code_copy ranges can share one runtime address
++    // with different sources (per-mode IRQ overlays). The main finder
++    // dedups by runtime address, so only the first variant ever reached
++    // the template catalog and the others fell to the interpreter bridge
++    // every interrupt. Discover each declared copy variant separately and
++    // append its bodies; templates are byte-verified at dispatch, so
++    // same-address variants coexist safely.
++    if (code_copies) {
++        std::set<std::pair<uint32_t,uint32_t>> have;
++        for (const auto& fn : functions)
++            have.emplace(fn.addr, source_of(fn));
++        const std::size_t base_count = functions.size();
++        for (const auto& copy : *code_copies) {
++            FunctionFinder variant(image, image_size, image_base);
++            variant.set_speculative_literal_harvest(false);
++            variant.add_code_copy(copy.runtime_start, copy.source_start,
++                                  copy.size, "code_copy variant");
++            variant.add_seed({copy.runtime_start, CpuMode::Arm, "",
++                              copy.source_start, true});
++            for (std::size_t i = 0; i < base_count; ++i) {
++                const auto& fn = functions[i];
++                if (fn.addr < copy.runtime_start ||
++                    fn.addr - copy.runtime_start >= copy.size) continue;
++                variant.add_seed({fn.addr, fn.mode, "",
++                    copy.source_start + (fn.addr - copy.runtime_start), true});
++            }
++            variant.run(8192);
++            for (const auto& body : variant.functions()) {
++                if (!body.source_addr || body.source_addr == body.addr)
++                    continue;
++                if (body.addr < copy.runtime_start ||
++                    body.addr - copy.runtime_start >= copy.size) continue;
++                if (have.emplace(body.addr, body.source_addr).second)
++                    functions.push_back(body);
++            }
++        }
++    }
+     std::vector<bool> selected(functions.size(),false);
+     bool changed=true;
+     while (changed) {
+diff --git a/src/runtime/host_window.cpp b/src/runtime/host_window.cpp
+index 55be916..92ea80a 100644
+--- a/src/runtime/host_window.cpp
++++ b/src/runtime/host_window.cpp
+@@ -103,6 +103,8 @@ Java_org_gbarecomp_GbaNative_setDisplayDpi(JNIEnv*, jclass, jfloat xdpi, jfloat
+ #endif
+ #include <windows.h>
+ #include <dwmapi.h>
++#elif defined(__linux__)
++#include <unistd.h>
+ #endif
+ 
+ namespace gbarecomp {
+@@ -390,6 +392,7 @@ struct Backend {
+         float start_x = 0.0f, start_y = 0.0f;
+         float grab_dx = 0.0f, grab_dy = 0.0f;  // toggle centre - finger
+         bool routed = false;
++        int edit_control = -1;  // pad layout editor drag target
+     };
+     std::array<TouchPoint, 10> touches{};
+     // Virtual gamepad capability (Android by default; desktop via
+@@ -401,6 +404,19 @@ struct Backend {
+     // keeps its place across rotation. Unset = bottom-right corner.
+     bool toggle_pos_saved = false;
+     float toggle_fx = 0.0f, toggle_fy = 0.0f;
++    // Player-edited pad layout: control centres as safe-area fractions
++    // (dpad, a, b, l, r, select, start, menu), plus global size/opacity
++    // percent. Menu keeps its own saved flag: a config written before Menu
++    // was draggable has the 7 game controls but no pad_menu_x/y, and must
++    // keep the default Menu spot rather than jump to fraction 0,0. It also
++    // means dragging Menu alone does not freeze the game controls at their
++    // current centres, nor the other way round.
++    bool pad_editing = false;
++    bool pad_layout_saved = false;
++    bool pad_menu_saved = false;
++    float pad_fx[8] = {}, pad_fy[8] = {};
++    int pad_scale_pct = 100;
++    int pad_opacity_pct = 100;
+     std::string touch_config_dir;
+     // A game input policy consumes touches (RunOptions::input_frame).
+     bool touch_policy = false;
+@@ -422,6 +438,7 @@ struct Backend {
+     void (*host_overlay)(HostOverlay*) = nullptr;
+     bool anchor_top = false;         // portrait: image at the top edge
+     bool black_bars = false;
++    int crop_top_rows = 0;           // anamorphic crop: hidden top rows
+     bool insets_from_env = false;    // GBARECOMP_SAFE_INSETS overrides platform
+     // Mobile lifecycle / haptics.
+     bool backgrounded = false;
+@@ -661,6 +678,7 @@ struct PadLayout {
+     PadRect l, r, select, start;
+     PadRect toggle;
+     PadRect menu;
++    PadRect edit_done, edit_reset;
+ };
+ 
+ PadLayout compute_pad_layout(const Backend* b) {
+@@ -694,6 +712,7 @@ PadLayout compute_pad_layout(const Backend* b) {
+         s = std::clamp(avail_w / need_w, 0.65f, 1.0f);
+         if (band_avail >= kBandNeed * 0.65f) s = std::min(s, band_avail / kBandNeed);
+     }
++    s *= std::clamp(b->pad_scale_pct, 70, 140) / 100.0f;
+     const float margin = kMargin * s * mm;
+     const float arm = kArm * s * mm;
+     const float button_r = kButtonR * s * mm;
+@@ -759,6 +778,33 @@ PadLayout compute_pad_layout(const Backend* b) {
+     // control stays between the shoulders, inside the same safe-area bounds.
+     p.menu = {(left + right) * 0.5f - 7.5f * mm, top + margin,
+               15.0f * mm, shoulder_h};
++    auto centre_x = [&](int i) { return left + b->pad_fx[i] * (right - left); };
++    auto centre_y = [&](int i) { return top + b->pad_fy[i] * (bottom - top); };
++    if (b->pad_layout_saved) {
++        p.dpad.x = centre_x(0); p.dpad.y = centre_y(0);
++        p.a.x = centre_x(1); p.a.y = centre_y(1);
++        p.b.x = centre_x(2); p.b.y = centre_y(2);
++        p.l.x = centre_x(3) - p.l.w * 0.5f; p.l.y = centre_y(3) - p.l.h * 0.5f;
++        p.r.x = centre_x(4) - p.r.w * 0.5f; p.r.y = centre_y(4) - p.r.h * 0.5f;
++        p.select.x = centre_x(5) - p.select.w * 0.5f; p.select.y = centre_y(5) - p.select.h * 0.5f;
++        p.start.x = centre_x(6) - p.start.w * 0.5f; p.start.y = centre_y(6) - p.start.h * 0.5f;
++    }
++    if (b->pad_menu_saved) {
++        p.menu.x = centre_x(7) - p.menu.w * 0.5f;
++        p.menu.y = centre_y(7) - p.menu.h * 0.5f;
++    }
++    // Menu is the way back into Settings: never let a saved fraction (or a
++    // rotation into a narrower safe area) push it partly off-screen.
++    p.menu.x = std::clamp(p.menu.x, left, std::max(left, right - p.menu.w));
++    p.menu.y = std::clamp(p.menu.y, top, std::max(top, bottom - p.menu.h));
++    // DONE/RESET sit one row below the default Menu spot (top centre), so
++    // the editor never covers the Menu button it is meant to let the player
++    // drag. Their hit test also runs before the drag pick, so they stay
++    // reachable even if Menu is dragged on top of them.
++    const float ew = 22.0f * mm, eh = 9.0f * mm;
++    const float edit_y = top + margin + shoulder_h + 2.0f * mm;
++    p.edit_done = {(left + right) * 0.5f - ew - 2.0f * mm, edit_y, ew, eh};
++    p.edit_reset = {(left + right) * 0.5f + 2.0f * mm, edit_y, ew, eh};
+     return p;
+ }
+ 
+@@ -867,8 +913,16 @@ public:
+             *dy = y;
+             return;
+         }
++        // With an anamorphic top crop the layout shows only the bottom
++        // rows: map logical y through the visible window first.
++        const int crop = b_->crop_top_rows;
++        const float visible_y = crop > 0 && b_->base_h > crop
++            ? (y - static_cast<float>(crop)) *
++                  static_cast<float>(b_->base_h) /
++                  static_cast<float>(b_->base_h - crop)
++            : y;
+         logical_point_to_presentation(b_->last_layout, b_->base_w, b_->base_h,
+-                                      x, y, dx, dy);
++                                      x, visible_y, dx, dy);
+     }
+ 
+ protected:
+@@ -1071,10 +1125,12 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
+     const float mm = b->px_per_mm;
+     // Every control: a dark translucent backing (legible over any scenery),
+     // a bright outline, and a solid gold fill while pressed.
+-    const OverlayColor backing{12, 16, 28, 150};
+-    const OverlayColor outline{240, 244, 252, 210};
+-    const OverlayColor pressed{255, 214, 74, 230};
+-    const OverlayColor label{255, 255, 255, 235};
++    const float op = std::clamp(b->pad_opacity_pct, 30, 100) / 100.0f;
++    auto A = [op](int a) { return static_cast<std::uint8_t>(a * op); };
++    const OverlayColor backing{12, 16, 28, A(150)};
++    const OverlayColor outline{240, 244, 252, A(210)};
++    const OverlayColor pressed{255, 214, 74, A(230)};
++    const OverlayColor label{255, 255, 255, A(235)};
+     const float line = std::max(2.0f, 0.45f * mm);
+     auto on = [held](int bit) { return (held & (1u << bit)) != 0; };
+ 
+@@ -1099,8 +1155,8 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
+         if (ov.text_supported())
+             ov.text(c.x, c.y - 2.6f * mm, 5.2f * mm, label, text, OverlayAlign::Center, S);
+     };
+-    round_button(p.a, 0, {196, 52, 64, 190}, "A");
+-    round_button(p.b, 1, {40, 120, 200, 190}, "B");
++    round_button(p.a, 0, {196, 52, 64, A(190)}, "A");
++    round_button(p.b, 1, {40, 120, 200, A(190)}, "B");
+ 
+     auto pill = [&](const PadRect& r, int bit, const char* text, float radius) {
+         ov.fill_rect(r.x, r.y, r.w, r.h, radius, on(bit) ? pressed : backing, S);
+@@ -1115,6 +1171,25 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
+     pill(p.r, 8, "R", 2.0f * mm);
+     pill(p.select, 2, "SELECT", p.select.h * 0.5f);
+     pill(p.start, 3, "START", p.start.h * 0.5f);
++    if (b->pad_editing) {
++        auto edit_btn = [&](const PadRect& r, const char* text, OverlayColor bg) {
++            ov.fill_rect(r.x, r.y, r.w, r.h, 2.0f * mm, bg, S);
++            ov.stroke_rect(r.x, r.y, r.w, r.h, 2.0f * mm, line, outline, S);
++            if (ov.text_supported()) {
++                const float size = 4.0f * mm;
++                ov.text(r.x + r.w * 0.5f, r.y + (r.h - size) * 0.5f, size,
++                        label, text, OverlayAlign::Center, S);
++            }
++        };
++        edit_btn(p.edit_done, "DONE", {30, 140, 70, 235});
++        edit_btn(p.edit_reset, "RESET", {170, 60, 50, 235});
++        if (ov.text_supported()) {
++            const float size = 3.6f * mm;
++            ov.text((p.edit_done.x + p.edit_reset.x + p.edit_reset.w) * 0.5f,
++                    p.edit_done.y + p.edit_done.h + 1.5f * mm, size, label,
++                    "Drag buttons to move them", OverlayAlign::Center, S);
++        }
++    }
+ }
+ void draw_pad_toggle(Backend* b, HostOverlay& ov) {
+     if (!pad_toggle_available(b)) return;
+@@ -1211,6 +1286,17 @@ void save_touch_config(const Backend* b) {
+         f << "toggle_x = " << b->toggle_fx << "\n";
+         f << "toggle_y = " << b->toggle_fy << "\n";
+     }
++    f << "pad_scale = " << b->pad_scale_pct << "\n";
++    f << "pad_opacity = " << b->pad_opacity_pct << "\n";
++    if (b->pad_layout_saved) {
++        static const char* names[7] = {"dpad","a","b","l","r","select","start"};
++        for (int i = 0; i < 7; ++i)
++            f << "pad_" << names[i] << "_x = " << b->pad_fx[i] << "\n"
++              << "pad_" << names[i] << "_y = " << b->pad_fy[i] << "\n";
++    }
++    if (b->pad_menu_saved)
++        f << "pad_menu_x = " << b->pad_fx[7] << "\n"
++          << "pad_menu_y = " << b->pad_fy[7] << "\n";
+     if (b->audio_enhanced_saved) {
+         f << "\n[Audio]\n";
+         f << "enhanced = " << (b->audio_enhanced ? 1 : 0) << "\n";
+@@ -1459,9 +1545,13 @@ void draw_host_chrome(Backend* b, HostOverlay& ov, bool menu_open) {
+     if (menu_open) return;
+     draw_fps(b, ov);
+     if (b->host_overlay) b->host_overlay(&ov);
++    // While editing, Menu is just another draggable control and DONE/RESET
++    // (drawn with the pad) must stay on top of it, matching their hit-test
++    // priority; in play Menu stays above the pad so it is never buried.
++    if (b->pad_editing) draw_menu_button(b, ov);
+     draw_touch_pad(b, ov);
+     draw_pad_toggle(b, ov);
+-    draw_menu_button(b, ov);
++    if (!b->pad_editing) draw_menu_button(b, ov);
+     draw_engine_long_press(b, ov);
+ }
+ 
+@@ -1498,6 +1588,24 @@ void render_host_layers(Backend* b) {
+         ImGui::SetCurrentContext(b->runtime_imgui_context);
+         ImGui_ImplSDLRenderer2_NewFrame();
+         ImGui_ImplSDL2_NewFrame();
++        // The menu lays out in window coordinates; pin DisplaySize to the
++        // live window and the framebuffer scale to the live drawable ratio
++        // so a resize/fullscreen toggle (or a renderer output pinned to
++        // the boot size) cannot leave the menu at the old resolution,
++        // clipped or off-screen at 480p/fullscreen.
++        {
++            int win_w = 0, win_h = 0;
++            SDL_GetWindowSize(b->window, &win_w, &win_h);
++            if (win_w > 0 && win_h > 0) {
++                ImGuiIO& io = ImGui::GetIO();
++                io.DisplaySize = ImVec2(static_cast<float>(win_w),
++                                        static_cast<float>(win_h));
++                if (b->last_drawable_w > 0 && b->last_drawable_h > 0)
++                    io.DisplayFramebufferScale = ImVec2(
++                        static_cast<float>(b->last_drawable_w) / win_w,
++                        static_cast<float>(b->last_drawable_h) / win_h);
++            }
++        }
+         ImGui::NewFrame();
+         ImGuiOverlay ov(b, ImGui::GetBackgroundDrawList(), now);
+         draw_host_chrome(b, ov, menu_open);
+@@ -1533,6 +1641,11 @@ void render_host_layers(Backend* b) {
+ PresentationLayout current_presentation_layout(Backend* b, int* out_w, int* out_h) {
+     int drawable_w = 0;
+     int drawable_h = 0;
++    // Anamorphic crop: the layout fits only the visible bottom rows, so a
++    // 240x160 frame cropped by 25 rows presents as 240x135 (16:9) filling
++    // the drawable width, pillarboxed when the drawable is wider still.
++    const int crop = std::clamp(b->crop_top_rows, 0, std::max(0, b->base_h - 1));
++    const int eff_h = b->base_h - crop;
+ #if defined(__ANDROID__)
+     if (SDL_GetRendererOutputSize(b->renderer, &drawable_w, &drawable_h) != 0 ||
+         drawable_w <= 0 || drawable_h <= 0) {
+@@ -1543,55 +1656,45 @@ PresentationLayout current_presentation_layout(Backend* b, int* out_w, int* out_
+     // for input mapping; reserving fixed side rails shrinks pad-only games
+     // even when the player uses a controller or hides the pad.
+     PresentationLayout layout = compute_adaptive_presentation_layout(
+-        drawable_w, drawable_h, b->base_w, b->base_h);
++        drawable_w, drawable_h, b->base_w, eff_h);
+ #else
+-    PresentationLayout layout{};
+-    if (!b->expanded_view && !b->resize_driven_view) {
+-        // Mirror SDL_RenderSetLogicalSize's letterbox so touch maps exactly.
+-        if (SDL_GetRendererOutputSize(b->renderer, &drawable_w, &drawable_h) != 0)
+-            SDL_GetWindowSize(b->window, &drawable_w, &drawable_h);
+-        if (drawable_w > 0 && drawable_h > 0) {
+-            const float want = static_cast<float>(b->base_w) / b->base_h;
+-            const float real = static_cast<float>(drawable_w) / drawable_h;
+-            if (std::fabs(want - real) < 0.0001f) {
+-                layout = {0, 0, drawable_w, drawable_h, 0};
+-            } else if (want > real) {
+-                const float scale = static_cast<float>(drawable_w) / b->base_w;
+-                const int h = static_cast<int>(std::floor(b->base_h * scale));
+-                layout = {0, (drawable_h - h) / 2, drawable_w, h, 0};
+-            } else {
+-                const float scale = static_cast<float>(drawable_h) / b->base_h;
+-                const int w = static_cast<int>(std::floor(b->base_w * scale));
+-                layout = {(drawable_w - w) / 2, 0, w, drawable_h, 0};
+-            }
++    // The live client window is authoritative for size/aspect on desktop.
++    // Renderer output only supplies the HiDPI density when it is a uniform
++    // multiple of the window; a stale output pinned to the boot size (the
++    // fullscreen/maximize failure) must not shrink the layout back to the
++    // initial window.
++    int win_w = 0, win_h = 0, rout_w = 0, rout_h = 0;
++    SDL_GetWindowSize(b->window, &win_w, &win_h);
++    if (SDL_GetRendererOutputSize(b->renderer, &rout_w, &rout_h) != 0) {
++        rout_w = rout_h = 0;
++    }
++    drawable_w = win_w;
++    drawable_h = win_h;
++    if (win_w > 0 && win_h > 0 && rout_w >= win_w && rout_h >= win_h) {
++        const float sx = static_cast<float>(rout_w) / win_w;
++        const float sy = static_cast<float>(rout_h) / win_h;
++        if (std::fabs(sx - sy) < 0.01f) {
++            drawable_w = rout_w;
++            drawable_h = rout_h;
+         }
+-    } else {
+-        // Preserve the established renderer-output path for fixed-width
+-        // extended views (including MMZ). Resize-driven view uses the same
+-        // live client dimensions that selected its logical width, so the
+-        // texture and destination cannot disagree on backends whose renderer
+-        // output stays pinned to the original streaming target.
+-        if (b->resize_driven_view) {
+-            SDL_GetWindowSize(b->window, &drawable_w, &drawable_h);
+-        } else if (SDL_GetRendererOutputSize(
+-                       b->renderer, &drawable_w, &drawable_h) != 0) {
+-            SDL_GetWindowSize(b->window, &drawable_w, &drawable_h);
+-        }
+-        layout = b->resize_driven_view
+-            ? compute_adaptive_presentation_layout(drawable_w, drawable_h, b->base_w, b->base_h)
+-            : compute_presentation_layout(drawable_w, drawable_h, b->base_w, b->base_h);
+     }
++    if (drawable_w <= 0 || drawable_h <= 0) {
++        drawable_w = rout_w;
++        drawable_h = rout_h;
++    }
++    PresentationLayout layout = (crop > 0 || b->resize_driven_view)
++        ? compute_adaptive_presentation_layout(drawable_w, drawable_h, b->base_w, eff_h)
++        : compute_presentation_layout(drawable_w, drawable_h, b->base_w, eff_h);
+ #endif
+     if (b->integer_scale)
+-        layout = compute_integer_presentation_layout(drawable_w, drawable_h, b->base_w, b->base_h);
++        layout = compute_integer_presentation_layout(drawable_w, drawable_h, b->base_w, eff_h);
+     // Portrait top anchoring (per-present game request): the image hugs the
+     // top safe edge so host-drawn controls get all of the space below it.
+ #if defined(__ANDROID__)
+     const bool explicit_destination = true;
+ #else
+-    // The fixed native desktop path presents through SDL's logical size,
+-    // which always centres; only explicit-destination paths can anchor.
+-    const bool explicit_destination = b->expanded_view || b->resize_driven_view || b->integer_scale;
++    // Desktop always presents through an explicit destination rectangle.
++    const bool explicit_destination = true;
+ #endif
+     if (explicit_destination && b->anchor_top && drawable_h > drawable_w &&
+         layout.height > 0 && layout.height < drawable_h) {
+@@ -1609,6 +1712,7 @@ void publish_touch_presentation(Backend* b) {
+     p.layout = b->last_layout;
+     p.view_width = b->base_w;
+     p.view_height = b->base_h;
++    p.crop_top_rows = std::clamp(b->crop_top_rows, 0, std::max(0, b->base_h - 1));
+     p.extra_left = b->margin_left;
+     p.extra_right = b->margin_right;
+     p.extra_top = b->margin_top;
+@@ -1935,10 +2039,19 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
+         if (cw > 0 && ch > 0) { win_w = cw; win_h = ch; }
+     }
+     const bool hidden_window = capturing || (hidden_env && *hidden_env && *hidden_env != '0');
++    // Desktop windows are always freely resizable/maximizable: presentation
++    // below fits the live drawable explicitly at the game's aspect, so a
++    // fixed-size window only traps the player at the boot scale (the
++    // "small image, window does not adjust" report). Android keeps its
++    // fullscreen surface flags below.
+     Uint32 window_flags = (hidden_window ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN) |
++#if defined(__ANDROID__)
+         ((b->expanded_view || b->resize_driven_view ||
+           b->freely_resizable_window)
+              ? static_cast<Uint32>(SDL_WINDOW_RESIZABLE) : Uint32{0});
++#else
++        static_cast<Uint32>(SDL_WINDOW_RESIZABLE);
++#endif
+ #if defined(__ANDROID__)
+     // SDLActivity maps this hint (plus RESIZABLE) onto the Activity's
+     // requested orientation; "any" becomes a full-sensor, live-rotating app.
+@@ -1978,6 +2091,42 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
+     }
+ #if defined(__ANDROID__)
+     b->fullscreen = 1;
++#else
++    if (!hidden_window) {
++        // Session marker, overwritten each launch like Android's setup
++        // launcher: if this is the last line, the game hung or was killed
++        // without recording a crash. fatal_abort appends after it. The
++        // launcher Logs section reads/exports this same file.
++        // Same beside-exe path fatal_abort writes (SDL_GetBasePath is
++        // unsupported on some SDL builds, so resolve the exe directly).
++        std::string exe_path;
++#if defined(_WIN32)
++        {
++            char buf[MAX_PATH];
++            const DWORD n = GetModuleFileNameA(nullptr, buf, sizeof(buf));
++            if (n > 0 && n < sizeof(buf)) exe_path.assign(buf, n);
++        }
++#elif defined(__linux__)
++        {
++            char buf[4096];
++            const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
++            if (n > 0) exe_path.assign(buf, static_cast<size_t>(n));
++        }
++#endif
++        const size_t slash = exe_path.find_last_of("/\\");
++        if (slash != std::string::npos) {
++            const std::string path = exe_path.substr(0, slash + 1) + "crash.log";
++            std::fprintf(stderr, "host_window: session log %s\n", path.c_str());
++            std::fflush(stderr);
++            if (std::FILE* f = std::fopen(path.c_str(), "w")) {
++                std::fprintf(f, "session_started=%llu\n"
++                    "If this is the last line, the game hung or was killed "
++                    "without recording a crash.\n",
++                    static_cast<unsigned long long>(SDL_GetTicks64()));
++                std::fclose(f);
++            }
++        }
++    }
+ #endif
+     {
+         // Physical density for touch targets and gesture thresholds.
+@@ -2125,17 +2274,18 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
+     SDL_RenderSetLogicalSize(b->renderer, 0, 0);
+     SDL_SetRenderDrawColor(b->renderer, 0, 0, 0, 255);
+ #else
+-    if (b->expanded_view || b->resize_driven_view) {
+-        // The destination viewport is computed explicitly in present() so
+-        // resizing maximally fills the drawable at the selected widescreen
+-        // aspect. Exact multiples retain integer scale; filtering follows the
+-        // linear_filter choice set above (historical default: nearest).
+-        SDL_SetRenderDrawColor(b->renderer, 0, 0, 0, 255);
+-    } else {
+-        // Non-opting games retain the historical fixed 240x160 SDL logical
+-        // renderer, including its window flags and copy path.
+-        SDL_RenderSetLogicalSize(b->renderer, base_w, base_h);
+-    }
++    // Desktop presentation is always an explicit destination rectangle
++    // computed from the live window in present() (centred, aspect kept,
++    // maximal fill; integer scale when selected). The historical SDL
++    // logical-size letterbox only recalculated when SDL's renderer event
++    // watch saw SIZE_CHANGED *and* the renderer output size tracked the
++    // window; on backends where the output stays pinned to the boot size
++    // (fullscreen/maximize on Windows) the game stayed a small image in
++    // the top-left corner. No logical size anywhere on desktop.
++    SDL_RenderSetLogicalSize(b->renderer, 0, 0);
++    SDL_RenderSetViewport(b->renderer, nullptr);
++    SDL_RenderSetScale(b->renderer, 1.0f, 1.0f);
++    SDL_SetRenderDrawColor(b->renderer, 0, 0, 0, 255);
+ #endif
+ 
+ #if defined(GBARECOMP_NATIVE_PRESENTATION)
+@@ -2639,11 +2789,10 @@ bool HostWindow::set_surface_size(int base_w, int base_h) {
+     // A live Display choice can cross between SDL's native logical viewport
+     // and the explicit wide destination. Reset both coordinate systems, or
+     // Native -> 16:9 draws drawable coordinates through the old 240x160 scale.
+-    const bool explicit_view = b->expanded_view || b->resize_driven_view || b->integer_scale;
+-    SDL_RenderSetLogicalSize(b->renderer, explicit_view ? 0 : base_w, explicit_view ? 0 : base_h);
+-    if (explicit_view) SDL_RenderSetViewport(b->renderer, nullptr);
+-    SDL_SetWindowResizable(b->window,
+-        explicit_view || b->freely_resizable_window ? SDL_TRUE : SDL_FALSE);
++    SDL_RenderSetLogicalSize(b->renderer, 0, 0);
++    SDL_RenderSetViewport(b->renderer, nullptr);
++    SDL_RenderSetScale(b->renderer, 1.0f, 1.0f);
++    SDL_SetWindowResizable(b->window, SDL_TRUE);
+ #endif
+     if (b->color_lut && !b->color_lut->is_passthrough())
+         b->graded_fb.resize(static_cast<std::size_t>(base_w) * base_h * 3u);
+@@ -2892,35 +3041,54 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
+         const PadLayout p = compute_pad_layout(b);
+         std::fprintf(stderr,
+                      "host_window: pad insets=%d,%d,%d,%d dpad=%.0f,%.0f r=%.0f "
+-                     "a=%.0f,%.0f b=%.0f,%.0f r=%.0f select=%.0f,%.0f start=%.0f,%.0f\n",
++                     "a=%.0f,%.0f b=%.0f,%.0f r=%.0f select=%.0f,%.0f start=%.0f,%.0f "
++                     "menu=%.0f,%.0f\n",
+                      b->safe_insets.left, b->safe_insets.top, b->safe_insets.right,
+                      b->safe_insets.bottom, p.dpad.x, p.dpad.y, p.dpad.r, p.a.x, p.a.y,
+                      p.b.x, p.b.y, p.a.r, p.select.x + p.select.w * 0.5f,
+                      p.select.y + p.select.h * 0.5f, p.start.x + p.start.w * 0.5f,
+-                     p.start.y + p.start.h * 0.5f);
++                     p.start.y + p.start.h * 0.5f, p.menu.x + p.menu.w * 0.5f,
++                     p.menu.y + p.menu.h * 0.5f);
+         std::fflush(stderr);
+     }
+     if (touch_input_enabled(b)) publish_touch_presentation(b);
++    // Anamorphic crop: source rect is the bottom visible rows of the
++    // sampled texture (supersampling scales rows uniformly, so the crop
++    // fraction carries over exactly at integer scales).
++    const int crop_rows = std::clamp(b->crop_top_rows, 0,
++                                     std::max(0, b->base_h - 1));
++    const int eff_h = b->base_h - crop_rows;
++    SDL_Rect crop_rect{};
++    const SDL_Rect* source_rect = nullptr;
++    if (crop_rows > 0 && sampled_h > 0) {
++        const int src_y = static_cast<int>(
++            (static_cast<std::int64_t>(sampled_h) * crop_rows) / b->base_h);
++        crop_rect = {0, src_y, static_cast<int>(sampled_w),
++                     static_cast<int>(sampled_h) - src_y};
++        source_rect = &crop_rect;
++    }
+ #if defined(__ANDROID__)
+     const SDL_Rect destination{layout.x, layout.y, layout.width, layout.height};
+-    SDL_RenderCopy(b->renderer, frame_texture, nullptr, &destination);
++    SDL_RenderCopy(b->renderer, frame_texture, source_rect, &destination);
+ #else
+-    if (!b->expanded_view && !b->resize_driven_view && !b->integer_scale) {
+-        SDL_RenderCopy(b->renderer, frame_texture, nullptr, nullptr);
+-    } else {
+-        if (layout.width > 0 && layout.height > 0) {
+-            const SDL_Rect destination = {
+-                layout.x, layout.y, layout.width, layout.height};
+-            const int sharp_factor = b->sharp_filter && sampled_w == unsigned(b->base_w) && sampled_h == unsigned(b->base_h)
+-                ? compute_sharp_prescale_factor(layout, b->base_w, b->base_h) : 0;
+-            rp_sdl2_copy(b->presentation, frame_texture, nullptr, &destination,
+-                         b->base_w, b->base_h, sharp_factor);
+-        }
++    // Re-assert the identity presentation state every frame: a resize,
++    // fullscreen toggle or host-chrome pass must never leave a stale
++    // logical size/viewport/scale behind for the game copy.
++    SDL_RenderSetLogicalSize(b->renderer, 0, 0);
++    SDL_RenderSetViewport(b->renderer, nullptr);
++    SDL_RenderSetScale(b->renderer, 1.0f, 1.0f);
++    if (layout.width > 0 && layout.height > 0) {
++        const SDL_Rect destination = {
++            layout.x, layout.y, layout.width, layout.height};
++        const int sharp_factor = b->sharp_filter && sampled_w == unsigned(b->base_w) && sampled_h == unsigned(b->base_h)
++            ? compute_sharp_prescale_factor(layout, b->base_w, eff_h) : 0;
++        rp_sdl2_copy(b->presentation, frame_texture, source_rect,
++                     &destination, b->base_w, eff_h, sharp_factor);
+     }
+ #endif
+     // Present-time CRT-style bands never alter the guest framebuffer or HD
+     // readback. At less than 2x there is no room for a dark half-scanline.
+-    if (b->scanlines && b->scanline_strength > 0 && layout.height >= b->base_h * 2) {
++    if (b->scanlines && b->scanline_strength > 0 && layout.height >= eff_h * 2) {
+         int logical_w = 0, logical_h = 0;
+         SDL_RenderGetLogicalSize(b->renderer, &logical_w, &logical_h);
+         SDL_RenderSetLogicalSize(b->renderer, 0, 0);
+@@ -2928,9 +3096,9 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
+         SDL_SetRenderDrawBlendMode(b->renderer, SDL_BLENDMODE_BLEND);
+         SDL_SetRenderDrawColor(b->renderer, 0, 0, 0,
+             static_cast<Uint8>(b->scanline_strength * 255 / 100));
+-        for (int y = 0; y < b->base_h; ++y) {
+-            const int top = layout.y + (2 * y + 1) * layout.height / (2 * b->base_h);
+-            const int bottom = layout.y + (y + 1) * layout.height / b->base_h;
++        for (int y = 0; y < eff_h; ++y) {
++            const int top = layout.y + (2 * y + 1) * layout.height / (2 * eff_h);
++            const int bottom = layout.y + (y + 1) * layout.height / eff_h;
+             const SDL_Rect band{layout.x, top, layout.width, bottom - top};
+             SDL_RenderFillRect(b->renderer, &band);
+         }
+@@ -3095,6 +3263,10 @@ void HostWindow::set_fullscreen(int mode) {
+                             : 0;
+     if (SDL_SetWindowFullscreen(b->window, flag) == 0) {
+         b->fullscreen = mode;
++        SDL_RenderSetLogicalSize(b->renderer, 0, 0);
++        SDL_RenderSetViewport(b->renderer, nullptr);
++        SDL_RenderSetScale(b->renderer, 1.0f, 1.0f);
++        b->last_drawable_w = -1;  // relayout + re-log at the new size
+         // Record which panel/mode the cadence data now runs on.
+         log_display_mode(b->window,
+                          mode == 2 ? "fullscreen-exclusive"
+@@ -3169,9 +3341,9 @@ void HostWindow::set_integer_scale(bool enabled) {
+ #endif
+     save_presentation_settings(b->launcher_config_path, b->integer_scale, b->scanlines, b->scanline_strength);
+ #if !defined(__ANDROID__)
+-    const bool explicit_view = b->expanded_view || b->resize_driven_view || enabled;
+-    SDL_RenderSetLogicalSize(b->renderer, explicit_view ? 0 : b->base_w, explicit_view ? 0 : b->base_h);
++    SDL_RenderSetLogicalSize(b->renderer, 0, 0);
+     SDL_RenderSetViewport(b->renderer, nullptr);
++    SDL_RenderSetScale(b->renderer, 1.0f, 1.0f);
+ #endif
+ }
+ 
+@@ -3212,14 +3384,11 @@ void HostWindow::set_resize_driven_view(bool enabled) {
+     auto* b = static_cast<Backend*>(impl_);
+     b->resize_driven_view = enabled;
+ #if !defined(__ANDROID__)
+-    const bool explicit_view = b->expanded_view || enabled || b->integer_scale;
+-    SDL_RenderSetLogicalSize(b->renderer, explicit_view ? 0 : b->base_w, explicit_view ? 0 : b->base_h);
+-    if (explicit_view) SDL_RenderSetViewport(b->renderer, nullptr);
++    SDL_RenderSetLogicalSize(b->renderer, 0, 0);
++    SDL_RenderSetViewport(b->renderer, nullptr);
++    SDL_RenderSetScale(b->renderer, 1.0f, 1.0f);
+ #endif
+-    SDL_SetWindowResizable(
+-        b->window,
+-        enabled || b->expanded_view || b->freely_resizable_window
+-            ? SDL_TRUE : SDL_FALSE);
++    SDL_SetWindowResizable(b->window, SDL_TRUE);
+ }
+ 
+ #if defined(GBARECOMP_RUNTIME_UI)
+@@ -3289,6 +3458,30 @@ void HostWindow::set_touch_config_dir(const char* dir) {
+         } else if (SDL_strcasecmp(key, "toggle_y") == 0) {
+             b->toggle_fy = std::clamp(static_cast<float>(std::atof(val)), 0.0f, 1.0f);
+             b->toggle_pos_saved = true;
++        } else if (SDL_strcasecmp(key, "pad_scale") == 0) {
++            b->pad_scale_pct = std::clamp(std::atoi(val), 70, 140);
++        } else if (SDL_strcasecmp(key, "pad_opacity") == 0) {
++            b->pad_opacity_pct = std::clamp(std::atoi(val), 30, 100);
++        } else if (SDL_strcasecmp(key, "pad_menu_x") == 0) {
++            b->pad_fx[7] = std::clamp(static_cast<float>(std::atof(val)), 0.0f, 1.0f);
++            b->pad_menu_saved = true;
++        } else if (SDL_strcasecmp(key, "pad_menu_y") == 0) {
++            b->pad_fy[7] = std::clamp(static_cast<float>(std::atof(val)), 0.0f, 1.0f);
++            b->pad_menu_saved = true;
++        } else {
++            static const char* names[7] = {"dpad","a","b","l","r","select","start"};
++            for (int i = 0; i < 7; ++i) {
++                char kx[24], ky[24];
++                std::snprintf(kx, sizeof(kx), "pad_%s_x", names[i]);
++                std::snprintf(ky, sizeof(ky), "pad_%s_y", names[i]);
++                if (SDL_strcasecmp(key, kx) == 0) {
++                    b->pad_fx[i] = std::clamp(static_cast<float>(std::atof(val)), 0.0f, 1.0f);
++                    b->pad_layout_saved = true;
++                } else if (SDL_strcasecmp(key, ky) == 0) {
++                    b->pad_fy[i] = std::clamp(static_cast<float>(std::atof(val)), 0.0f, 1.0f);
++                    b->pad_layout_saved = true;
++                }
++            }
+         }
+     });
+     ini_scan_section((b->touch_config_dir + "/config.ini").c_str(), "Audio",
+@@ -3340,6 +3533,33 @@ void HostWindow::set_touch_pad_visible(bool visible) {
+     std::fflush(stderr);
+ }
+ 
++void HostWindow::begin_pad_layout_edit() {
++    if (!open_ || !impl_) return;
++    auto* b = static_cast<Backend*>(impl_);
++    if (!b->touch_controls) return;
++    b->pad_visible = true;
++    b->pad_editing = true;
++    for (auto& t : b->touches) if (t.active) t.buttons = 0;
++}
++int HostWindow::pad_scale_pct() const {
++    return open_ && impl_ ? static_cast<const Backend*>(impl_)->pad_scale_pct : 100;
++}
++void HostWindow::set_pad_scale_pct(int pct) {
++    if (!open_ || !impl_) return;
++    auto* b = static_cast<Backend*>(impl_);
++    b->pad_scale_pct = std::clamp(pct, 70, 140);
++    save_touch_config(b);
++}
++int HostWindow::pad_opacity_pct() const {
++    return open_ && impl_ ? static_cast<const Backend*>(impl_)->pad_opacity_pct : 100;
++}
++void HostWindow::set_pad_opacity_pct(int pct) {
++    if (!open_ || !impl_) return;
++    auto* b = static_cast<Backend*>(impl_);
++    b->pad_opacity_pct = std::clamp(pct, 30, 100);
++    save_touch_config(b);
++}
++
+ void HostWindow::set_view_margins(std::uint32_t left, std::uint32_t right,
+                                   std::uint32_t top, std::uint32_t bottom) {
+     if (!open_ || !impl_) return;
+@@ -3370,6 +3590,11 @@ void HostWindow::set_scene_presentation(bool anchor_top, bool black_bars) {
+     if (open_ && impl_) static_cast<Backend*>(impl_)->black_bars = black_bars;
+ }
+ 
++void HostWindow::set_presentation_crop_top(int rows) {
++    if (open_ && impl_)
++        static_cast<Backend*>(impl_)->crop_top_rows = std::max(0, rows);
++}
++
+ bool HostWindow::wait_for_foreground() {
+     if (!open_ || !impl_) return false;
+     auto* b = static_cast<Backend*>(impl_);
+@@ -3557,6 +3782,10 @@ HostWindow::Events HostWindow::pump() {
+                 te.in_view = presentation_point_to_logical(
+                     b->last_layout, b->base_w, b->base_h, px, py,
+                     &te.view_x, &te.view_y);
++                if (b->crop_top_rows > 0 && b->base_h > b->crop_top_rows)
++                    te.view_y = static_cast<float>(b->crop_top_rows) +
++                        te.view_y * static_cast<float>(b->base_h - b->crop_top_rows) /
++                            static_cast<float>(b->base_h);
+                 TouchHub::instance().submit(te);
+             };
+             const PadLayout pad = compute_pad_layout(b);
+@@ -3565,8 +3794,71 @@ HostWindow::Events HostWindow::pump() {
+                     touch->x = touch->start_x = px;
+                     touch->y = touch->start_y = py;
+                     const uint16_t buttons =
+-                        (b->pad_visible && b->touch_controls)
++                        (b->pad_visible && b->touch_controls && !b->pad_editing)
+                             ? pad_buttons_at(pad, px, py, b->px_per_mm) : 0;
++                    if (b->pad_editing) {
++                        if (pad.edit_done.contains(px, py)) {
++                            b->pad_editing = false;
++                            save_touch_config(b);
++                            continue;
++                        }
++                        if (pad.edit_reset.contains(px, py)) {
++                            b->pad_layout_saved = false;
++                            b->pad_menu_saved = false;
++                            b->pad_scale_pct = 100;
++                            b->pad_opacity_pct = 100;
++                            save_touch_config(b);
++                            continue;
++                        }
++                        // Pick nearest control centre within reach. Menu is
++                        // index 7, offered only when the button is actually
++                        // drawn (runtime UI builds); DONE/RESET above win
++                        // over it, and this whole branch runs before the
++                        // Menu tap that opens Settings, so dragging Menu
++                        // here can never open the menu instead. Each finger
++                        // keeps its own edit_control, so Menu and a game
++                        // button can be dragged at the same time.
++                        const float centres[8][2] = {
++                            {pad.dpad.x, pad.dpad.y}, {pad.a.x, pad.a.y},
++                            {pad.b.x, pad.b.y},
++                            {pad.l.x + pad.l.w * 0.5f, pad.l.y + pad.l.h * 0.5f},
++                            {pad.r.x + pad.r.w * 0.5f, pad.r.y + pad.r.h * 0.5f},
++                            {pad.select.x + pad.select.w * 0.5f, pad.select.y + pad.select.h * 0.5f},
++                            {pad.start.x + pad.start.w * 0.5f, pad.start.y + pad.start.h * 0.5f},
++                            {pad.menu.x + pad.menu.w * 0.5f, pad.menu.y + pad.menu.h * 0.5f}};
++                        const int pickable = menu_button_available(b) ? 8 : 7;
++                        int best = -1; float best_d = 18.0f * b->px_per_mm;
++                        for (int i = 0; i < pickable; ++i) {
++                            const float dx = px - centres[i][0], dy = py - centres[i][1];
++                            const float d = std::sqrt(dx * dx + dy * dy);
++                            if (d < best_d) { best_d = d; best = i; }
++                        }
++                        if (best >= 0) {
++                            // First drag snapshots the centres it is about
++                            // to make persistent: the 7 game controls as a
++                            // group, Menu on its own (see pad_menu_saved).
++                            if ((best == 7 && !b->pad_menu_saved) ||
++                                (best != 7 && !b->pad_layout_saved)) {
++                                const auto& in = b->safe_insets;
++                                const float l = static_cast<float>(in.left);
++                                const float t = static_cast<float>(in.top);
++                                const float w = std::max(1.0f, b->last_drawable_w - l - in.right);
++                                const float h = std::max(1.0f, b->last_drawable_h - t - in.bottom);
++                                const int first = best == 7 ? 7 : 0;
++                                const int last = best == 7 ? 8 : 7;
++                                for (int i = first; i < last; ++i) {
++                                    b->pad_fx[i] = (centres[i][0] - l) / w;
++                                    b->pad_fy[i] = (centres[i][1] - t) / h;
++                                }
++                                if (best == 7) b->pad_menu_saved = true;
++                                else b->pad_layout_saved = true;
++                            }
++                            touch->edit_control = best;
++                            touch->grab_dx = centres[best][0] - px;
++                            touch->grab_dy = centres[best][1] - py;
++                        }
++                        continue;
++                    }
+ #if defined(GBARECOMP_RUNTIME_UI)
+                     if (menu_button_available(b) && pad.menu.contains(px, py)) {
+                         // This finger belongs to Settings, never to the guest.
+@@ -3593,9 +3885,20 @@ HostWindow::Events HostWindow::pump() {
+             } else if (auto* touch = find_touch(b, e.tfinger.fingerId)) {
+                 touch->x = px;
+                 touch->y = py;
+-                if (touch->pad) {
++                if (touch->edit_control >= 0) {
++                    const auto& in = b->safe_insets;
++                    const float l = static_cast<float>(in.left);
++                    const float t = static_cast<float>(in.top);
++                    const float w = std::max(1.0f, b->last_drawable_w - l - in.right);
++                    const float h = std::max(1.0f, b->last_drawable_h - t - in.bottom);
++                    b->pad_fx[touch->edit_control] =
++                        std::clamp((px + touch->grab_dx - l) / w, 0.02f, 0.98f);
++                    b->pad_fy[touch->edit_control] =
++                        std::clamp((py + touch->grab_dy - t) / h, 0.02f, 0.98f);
++                    if (e.type == SDL_FINGERUP) save_touch_config(b);
++                } else if (touch->pad) {
+                     // Sliding between pad buttons follows the finger.
+-                    touch->buttons = b->pad_visible && b->touch_controls
++                    touch->buttons = b->pad_visible && b->touch_controls && !b->pad_editing
+                         ? pad_buttons_at(pad, px, py, b->px_per_mm) : 0;
+                 } else if (touch->routed) {
+                     route(e.type == SDL_FINGERUP ? TouchPhase::Up : TouchPhase::Move);
+@@ -3643,6 +3946,10 @@ HostWindow::Events HostWindow::pump() {
+             g.start_in_view = presentation_point_to_logical(
+                 b->last_layout, b->base_w, b->base_h, g.drawable_x, g.drawable_y,
+                 &g.view_x, &g.view_y);
++            if (b->crop_top_rows > 0 && b->base_h > b->crop_top_rows)
++                g.view_y = static_cast<float>(b->crop_top_rows) +
++                    g.view_y * static_cast<float>(b->base_h - b->crop_top_rows) /
++                        static_cast<float>(b->base_h);
+             g.start_view_x = g.view_x;
+             g.start_view_y = g.view_y;
+             TouchHub::instance().submit_gesture(g);
+@@ -3942,12 +4249,18 @@ void HostWindow::set_touch_config_dir(const char* /*dir*/) {}
+ bool HostWindow::touch_controls_available() const { return false; }
+ bool HostWindow::touch_pad_visible() const { return false; }
+ void HostWindow::set_touch_pad_visible(bool /*visible*/) {}
++void HostWindow::begin_pad_layout_edit() {}
++int HostWindow::pad_scale_pct() const { return 100; }
++void HostWindow::set_pad_scale_pct(int) {}
++int HostWindow::pad_opacity_pct() const { return 100; }
++void HostWindow::set_pad_opacity_pct(int) {}
+ void HostWindow::set_view_margins(std::uint32_t, std::uint32_t, std::uint32_t,
+                                   std::uint32_t) {}
+ void HostWindow::set_host_overlay(void (*)(HostOverlay*)) {}
+ float HostWindow::px_per_mm() const { return 96.0f / 25.4f; }
+ void HostWindow::set_presentation_anchor_top(bool) {}
+ void HostWindow::set_scene_presentation(bool, bool) {}
++void HostWindow::set_presentation_crop_top(int) {}
+ bool HostWindow::wait_for_foreground() { return false; }
+ void HostWindow::haptic_pulse(int, float) {}
+ void host_haptic_pulse(int, float) {}
+diff --git a/src/runtime/host_window.h b/src/runtime/host_window.h
+index 772d61c..66b596a 100644
+--- a/src/runtime/host_window.h
++++ b/src/runtime/host_window.h
+@@ -142,6 +142,11 @@ public:
+     bool touch_controls_available() const;
+     bool touch_pad_visible() const;
+     void set_touch_pad_visible(bool visible);
++    void begin_pad_layout_edit();
++    int pad_scale_pct() const;
++    void set_pad_scale_pct(int pct);
++    int pad_opacity_pct() const;
++    void set_pad_opacity_pct(int pct);
+     // Logical view margins inside the surface (for touch/overlay mapping).
+     void set_view_margins(std::uint32_t left, std::uint32_t right,
+                           std::uint32_t top, std::uint32_t bottom);
+@@ -154,6 +159,10 @@ public:
+     void set_presentation_anchor_top(bool anchor_top);
+     // Per-scene framing requested by game consumers; platform black bars stay black.
+     void set_scene_presentation(bool anchor_top, bool black_bars);
++    // Anamorphic crop (RunOptions::PresentationRequest::crop_top_rows):
++    // present only the bottom (base_h - rows) logical rows, fitted to the
++    // drawable. 0 restores the full-frame presentation.
++    void set_presentation_crop_top(int rows);
+     // Orientation policy for rotating platforms: 0 landscape, 1 portrait,
+     // 2 any. Must be set BEFORE open(); ignored on desktop.
+     void set_orientation_policy(int policy) { orientation_policy_ = policy; }
+diff --git a/src/runtime/host_window_web.cpp b/src/runtime/host_window_web.cpp
+index cb74b13..bf4753f 100644
+--- a/src/runtime/host_window_web.cpp
++++ b/src/runtime/host_window_web.cpp
+@@ -492,6 +492,7 @@ void HostWindow::set_host_overlay(void (*overlay)(HostOverlay*)) { if(impl_) bac
+ float HostWindow::px_per_mm() const { return impl_ ? geometry(*backend(impl_)).px_per_mm : 96.0f/25.4f; }
+ void HostWindow::set_presentation_anchor_top(bool anchor_top) { if(impl_) backend(impl_)->shared.control.anchorTop=anchor_top?1:0; }
+ void HostWindow::set_scene_presentation(bool anchor_top, bool) { set_presentation_anchor_top(anchor_top); }
++void HostWindow::set_presentation_crop_top(int) {} // web host: no anamorphic crop
+ bool HostWindow::wait_for_foreground() {
+     if(!impl_)return false;
+     auto& b=*backend(impl_); auto& c=b.shared.control;
+diff --git a/src/runtime/launcher_seam.h b/src/runtime/launcher_seam.h
+index 28f6bd8..d40fcd7 100644
+--- a/src/runtime/launcher_seam.h
++++ b/src/runtime/launcher_seam.h
+@@ -1050,6 +1050,11 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
+ #if defined(GBARECOMP_ENABLE_MODS)
+     gi.mods = mod_provider;
+ #endif
++    gi.hide_mods = opts.launcher_hide_mods ? 1 : 0;
++    gi.has_crash_log = opts.launcher_expose_crash_log ? 1 : 0;
++    const std::string crash_log_path = dir + "/crash.log";
++    gi.crash_log_path = crash_log_path.c_str();
++    gi.crash_log_export_name = "vrally3-crash.log";
+     if (opts.launcher_expose_widescreen && opts.launcher_num_aspects > 0 &&
+         opts.launcher_aspect_labels) {
+         // Multi-width extended view: game-supplied aspect cycle, tagged
+diff --git a/src/runtime/multiplayer_view.cpp b/src/runtime/multiplayer_view.cpp
+index 3347d3d..a7cc406 100644
+--- a/src/runtime/multiplayer_view.cpp
++++ b/src/runtime/multiplayer_view.cpp
+@@ -67,6 +67,7 @@ namespace {
+     X(gba::g_ws_native_view_left) \
+     X(gba::g_ws_pillarbox) X(gba::g_ws_pillarbox_left) X(gba::g_ws_pillarbox_right) \
+     X(gba::g_ws_obj_x_provider) X(gba::g_ws_obj_attr_x_provider) X(gba::g_ws_obj_attr_y_provider) \
++    X(gba::g_ws_obj_attr_y_provider_native) \
+     X(gba::g_ws_obj_native_clip) X(gba::g_ws_obj_margin_provider) X(gba::g_ws_obj_x_period_provider) \
+     X(gba::g_ws_obj_window_x_provider) \
+     X(g_ws_extra) X(g_ws_extra_left) X(g_ws_extra_right) X(g_ws_view_width)
+diff --git a/src/runtime/runtime.cpp b/src/runtime/runtime.cpp
+index c166c21..ee73742 100644
+--- a/src/runtime/runtime.cpp
++++ b/src/runtime/runtime.cpp
+@@ -292,6 +292,7 @@ struct RuntimeUiContext {
+     RecompRuntimeUi* ui = nullptr;
+     float* gyro_sensitivity = nullptr;
+     int* internal_resolution = nullptr;
++    int max_resolution_scale = int(gba::GbaHighResolutionFrame::kMaxScale);
+     int view_mode = RECOMP_RUNTIME_UI_VIEW_NATIVE;
+     bool view_mode_dirty = false;
+     // Menu-driven state slots, drained by the main loop alongside the
+@@ -329,6 +330,10 @@ int runtime_ui_get(void* opaque, const RecompRuntimeUiItem* item, int* out) {
+     else if (std::strcmp(item->key, GBARECOMP_UI_KEY_FPS) == 0) *out = c->window->fps_readout();
+     else if (std::strcmp(item->key, kTouchControlsUiKey) == 0)
+         return touch_controls_ui_get(c->window, out);
++    else if (std::strcmp(item->key, kTouchScaleUiKey) == 0)
++        *out = c->window->pad_scale_pct();
++    else if (std::strcmp(item->key, kTouchOpacityUiKey) == 0)
++        *out = c->window->pad_opacity_pct();
+     else if (std::strcmp(item->key, GBARECOMP_UI_KEY_AUDIO_ENHANCED) == 0 && c->audio)
+         *out = c->audio->shadow_enabled();
+     else if (std::strcmp(item->key, GBARECOMP_UI_KEY_ASSIST_ENABLED) == 0)
+@@ -358,7 +363,7 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
+         c->view_mode = value;
+         c->view_mode_dirty = true;
+     } else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_RESOLUTION_SCALE) == 0 && c->internal_resolution)
+-        *c->internal_resolution = std::clamp(value, 1, int(gba::GbaHighResolutionFrame::kMaxScale));
++        *c->internal_resolution = std::clamp(value, 1, c->max_resolution_scale);
+     else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_LINEAR_FILTER) == 0)
+         c->window->set_linear_filter(value != 0);
+     else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_INTEGER_SCALE) == 0)
+@@ -377,6 +382,10 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
+         c->window->set_fps_readout(value != 0);
+     else if (std::strcmp(item->key, kTouchControlsUiKey) == 0)
+         return touch_controls_ui_set(c->window, value);
++    else if (std::strcmp(item->key, kTouchScaleUiKey) == 0)
++        c->window->set_pad_scale_pct(value);
++    else if (std::strcmp(item->key, kTouchOpacityUiKey) == 0)
++        c->window->set_pad_opacity_pct(value);
+     else if (std::strcmp(item->key, GBARECOMP_UI_KEY_AUDIO_ENHANCED) == 0 && c->audio) {
+         runtime_mmio_catch_up();
+         c->audio->set_shadow_enabled(value != 0);
+@@ -438,6 +447,11 @@ int runtime_ui_action(void* opaque, const RecompRuntimeUiItem* item) {
+         recomp_runtime_ui_close(c->ui);
+         return 1;
+     }
++    if (std::strcmp(item->key, kTouchLayoutEditUiKey) == 0 && c->window) {
++        recomp_runtime_ui_close(c->ui);
++        c->window->begin_pad_layout_edit();
++        return 1;
++    }
+     if (c->opts && c->opts->ui_action) return c->opts->ui_action(item->key);
+     return 0;
+ }
+@@ -1849,11 +1863,28 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+ #if defined(GBARECOMP_DEFERRED_HD_EXPERIMENT) && !defined(GBARECOMP_GPU_HD_EXPERIMENT)
+     ppu.set_deferred_hd_rendering(true);
+ #endif
+-    if (args.internal_resolution > 1 && !opts.high_resolution_affine_provider) {
++    // Title cap (e.g. 8x for presentation-supersampling-only titles) applies
++    // to CLI/config/mod requests alike; the menu clamps the same way.
++    args.internal_resolution = std::clamp(args.internal_resolution, 1,
++        std::clamp(opts.max_resolution_scale, 1,
++                   int(gba::GbaHighResolutionFrame::kMaxScale)));
++    if (args.internal_resolution > 1 && !opts.high_resolution_affine_provider &&
++        !opts.presentation_supersampling_only) {
+         std::fprintf(stderr, "This game has not enabled higher internal resolution.\n");
+         return 1;
+     }
+-    ppu.set_internal_resolution(args.internal_resolution, opts.high_resolution_affine_provider);
++    // Player scale, raised to the title's presentation floor when it
++    // renders host-side detail at Nx (clamped to the same title cap).
++    auto effective_internal_resolution = [&]() {
++        int scale = args.internal_resolution;
++        if (opts.presentation_scale_floor)
++            scale = std::max(scale, opts.presentation_scale_floor());
++        return std::clamp(scale, 1,
++            std::clamp(opts.max_resolution_scale, 1,
++                       int(gba::GbaHighResolutionFrame::kMaxScale)));
++    };
++    ppu.set_internal_resolution(effective_internal_resolution(),
++                                opts.high_resolution_affine_provider);
+     if (bios.loaded()) bus.set_bios(&bios);
+     else bus.enable_native_bios();
+     bus.request_audio_shadow(args.audio_shadow);  // [audio].shadow default; env can override
+@@ -2003,8 +2034,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+ #if defined(GBARECOMP_RUNTIME_UI)
+     RuntimeUiContext runtime_ui_context;
+     runtime_ui_context.opts = &opts;
+-    if (opts.high_resolution_affine_provider)
++    if (opts.high_resolution_affine_provider ||
++        opts.presentation_supersampling_only) {
+         runtime_ui_context.internal_resolution = &args.internal_resolution;
++        runtime_ui_context.max_resolution_scale = std::clamp(
++            opts.max_resolution_scale, 1,
++            int(gba::GbaHighResolutionFrame::kMaxScale));
++    }
+     runtime_ui_context.view_mode = resize_view_enabled
+         ? RECOMP_RUNTIME_UI_VIEW_ADAPTIVE
+         : args.view_width > 240 ? RECOMP_RUNTIME_UI_VIEW_FIXED_16_9
+@@ -3427,7 +3463,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+ #endif
+ #endif
+     auto present_live_frame = [&]() {
+-        ppu.set_internal_resolution(args.internal_resolution, opts.high_resolution_affine_provider);
++        ppu.set_internal_resolution(effective_internal_resolution(),
++                                    opts.high_resolution_affine_provider);
+ #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+         sync_native_draw();
+         if (auto frame=ppu.native_draw_frame()) {
+@@ -3574,6 +3611,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+         RunOptions::PresentationRequest request;
+         if (opts.presentation_request) opts.presentation_request(&request);
+         win.set_scene_presentation(request.anchor_top, request.black_bars);
++        win.set_presentation_crop_top(request.crop_top_rows);
+         if (!resize_view_enabled) return false;
+         int drawable_w = 0;
+         int drawable_h = 0;
+@@ -3824,7 +3862,25 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+         runtime_ui_config.menu.callbacks.get_text = runtime_ui_get_text;
+         runtime_ui_config.menu.callbacks.set_text = runtime_ui_set_text;
+ #endif
+-        if (opts.high_resolution_affine_provider) {
++        if (opts.presentation_supersampling_only &&
++            !opts.high_resolution_affine_provider) {
++            // Honest label: the guest bitmap stays 240x160; this only
++            // supersamples presentation. 5x-8x are experimental.
++            static const char* const ss_choices[] = {
++                "1x (native)", "2x", "3x", "4x",
++                "5x (experimental)", "6x (experimental)",
++                "7x (experimental)", "8x (experimental)"
++            };
++            static constexpr int ss_values[] = {1, 2, 3, 4, 5, 6, 7, 8};
++            static const RecompRuntimeUiItem ss_item{
++                RECOMP_RUNTIME_UI_KEY_RESOLUTION_SCALE,
++                "Display", "Presentation supersampling",
++                "The game renders internally at 240x160; this only supersamples presentation and adds no 3D detail. 1x is recommended; 5x-8x are experimental and may run slowly.",
++                RECOMP_RUNTIME_UI_CHOICE, 1, 8, 1,
++                ss_choices, sizeof(ss_choices) / sizeof(*ss_choices), ss_values
++            };
++            runtime_ui_extras.push_back(ss_item);
++        } else if (opts.high_resolution_affine_provider) {
+             static const char* const resolution_choices[] = {
+                 "1x", "2x", "3x", "4x",
+                 "5x (experimental)", "6x (experimental)", "7x (experimental)",
+@@ -4001,8 +4057,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+             runtime_ui_extras.push_back(enhanced_item);
+         }
+ 
+-        if (win.touch_controls_available())
++        if (win.touch_controls_available()) {
+             runtime_ui_extras.push_back(touch_controls_ui_item());
++            runtime_ui_extras.push_back(touch_layout_ui::edit_item());
++            runtime_ui_extras.push_back(touch_layout_ui::scale_item());
++            runtime_ui_extras.push_back(touch_layout_ui::opacity_item());
++        }
+ 
+         RecompRuntimeUiItem fps_item{};
+         fps_item.key         = GBARECOMP_UI_KEY_FPS;
+diff --git a/src/runtime/runtime.h b/src/runtime/runtime.h
+index 0539619..d4a7520 100644
+--- a/src/runtime/runtime.h
++++ b/src/runtime/runtime.h
+@@ -102,6 +102,21 @@ struct RunOptions {
+     // Read-only title authorization for finer affine presentation. Null keeps
+     // internal resolution at 1x and rejects unsupported enhancement requests.
+     bool (*high_resolution_affine_provider)(int bg, int screen_y) = nullptr;
++    // Titles whose guest renders into a fixed bitmap (e.g. Mode 4) have no
++    // affine layer to resample finer: a scale above 1x can only supersample
++    // presentation of the same authored pixels. Opting in here authorizes
++    // that presentation scale WITHOUT claiming higher internal resolution;
++    // the runtime menu labels it as presentation supersampling. Default
++    // stays 1x. max_resolution_scale caps CLI/config/menu for the title.
++    bool presentation_supersampling_only = false;
++    int max_resolution_scale = 128;
++    // Optional floor for the presentation (internal-resolution) scale,
++    // evaluated per present. A title that renders part of the scene
++    // host-side at Nx (see HostBitmapLayer) raises the floor to N so its
++    // detail reaches the screen without hijacking the player's own
++    // supersampling choice, which can still raise the scale further.
++    // Null or <=1 keeps the player's scale exactly.
++    int (*presentation_scale_floor)() = nullptr;
+ 
+     // Extended horizontal view is a game-owned enhancement capability, not a
+     // generic emulator toggle. Values above the native 240 are the opt-in;
+@@ -139,6 +154,13 @@ struct RunOptions {
+         bool native_view = false;
+         bool anchor_top = false;
+         bool black_bars = false;
++        // Anamorphic presentation crop: hide this many logical rows at the
++        // top of the frame (bottom-aligned) and fit the remaining rows to
++        // the drawable at uniform scale, pillarboxing honestly when the
++        // drawable is wider than the cropped aspect. For titles that widen
++        // their guest FOV into the fixed native frame and crop to the
++        // target aspect; 0 (default) presents the full frame as before.
++        int crop_top_rows = 0;
+     };
+     void (*presentation_request)(PresentationRequest* request) = nullptr;
+ 
+@@ -362,6 +384,11 @@ struct RunOptions {
+     // it is still being profiled. Explicit CLI/TOML opt-ins remain available.
+     // Defaults true so existing games (including MMZ) retain today's UI.
+     bool launcher_expose_widescreen = true;
++    // Remove the launcher Mods section for this title (menu parity with a
++    // mobile build that has no Mods surface).
++    bool launcher_hide_mods = false;
++    // Add the launcher Logs section (crash.log view/export, as Android).
++    bool launcher_expose_crash_log = false;
+     // Show recomp-ui's Adaptive view toggle for this game. Runtime support
+     // (resize_driven_view + max_resize_view_width) is necessary but not
+     // sufficient: every title must explicitly opt into the launcher surface
+diff --git a/src/runtime/runtime_arm_default_aborts.cpp b/src/runtime/runtime_arm_default_aborts.cpp
+index 1457136..d863ff5 100644
+--- a/src/runtime/runtime_arm_default_aborts.cpp
++++ b/src/runtime/runtime_arm_default_aborts.cpp
+@@ -66,6 +66,9 @@
+ #else
+ #include <unistd.h>
+ #endif
++#if defined(__ANDROID__)
++#include <SDL.h>
++#endif
+ 
+ namespace {
+ 
+@@ -96,6 +99,17 @@ bool                             g_miss_notice_logged = false;
+ // Where the executable directory cannot be resolved or written, only stderr is
+ // used, exactly as before.
+ std::string crash_log_path() {
++#if defined(__ANDROID__)
++    // /proc/self/exe points at app_process on Android (unwritable), which
++    // made fatal aborts invisible: black screen, back to launcher, no log.
++    // Persist beside the app's other files instead (external app storage is
++    // visible in Files under Android/data/<pkg>/files).
++    if (const char* ext = SDL_AndroidGetExternalStoragePath())
++        return std::string(ext) + "/vrally3-crash.log";
++    if (const char* internal = SDL_AndroidGetInternalStoragePath())
++        return std::string(internal) + "/vrally3-crash.log";
++    return {};
++#else
+ #if defined(_WIN32)
+     char buf[MAX_PATH];
+     const DWORD n = GetModuleFileNameA(nullptr, buf, sizeof(buf));
+@@ -112,21 +126,36 @@ std::string crash_log_path() {
+     const std::size_t slash = path.find_last_of("/\\");
+     if (slash == std::string::npos) return {};
+     return path.substr(0, slash + 1) + "crash.log";
++#endif
+ }
+ 
+ void crash_log_write(const char* message) {
+-    const std::string path = crash_log_path();
+-    if (path.empty()) return;
+-    std::FILE* f = std::fopen(path.c_str(), "a");
+-    if (!f) return;
+-    std::fputs(message, f);
+-    std::fprintf(f, "session dispatch misses: %zu distinct PCs\n", g_misses.size());
+-    for (const auto& [pc, rec] : g_misses)
+-        std::fprintf(f, "  pc=0x%08X (%s) count=%llu\n", pc,
+-                     rec.thumb ? "thumb" : "arm",
+-                     static_cast<unsigned long long>(rec.count));
+-    std::fputs("\n", f);
+-    std::fclose(f);
++    // Android scoped storage can hide Android/data from file managers, so
++    // mirror to internal storage too; the setup launcher reads either copy
++    // and offers view/export. Other platforms keep the single beside-exe log.
++    std::string paths[2];
++    int path_count = 0;
++#if defined(__ANDROID__)
++    if (const char* internal = SDL_AndroidGetInternalStoragePath())
++        paths[path_count++] = std::string(internal) + "/vrally3-crash.log";
++    if (const char* ext = SDL_AndroidGetExternalStoragePath())
++        paths[path_count++] = std::string(ext) + "/vrally3-crash.log";
++#else
++    paths[path_count++] = crash_log_path();
++#endif
++    for (int i = 0; i < path_count; ++i) {
++        if (paths[i].empty()) continue;
++        std::FILE* f = std::fopen(paths[i].c_str(), "a");
++        if (!f) continue;
++        std::fputs(message, f);
++        std::fprintf(f, "session dispatch misses: %zu distinct PCs\n", g_misses.size());
++        for (const auto& [pc, rec] : g_misses)
++            std::fprintf(f, "  pc=0x%08X (%s) count=%llu\n", pc,
++                         rec.thumb ? "thumb" : "arm",
++                         static_cast<unsigned long long>(rec.count));
++        std::fputs("\n", f);
++        std::fclose(f);
++    }
+ }
+ 
+ // Print a fatal diagnostic to stderr, mirror it to crash.log, dump the recent
+@@ -144,6 +173,9 @@ void fatal_abort(const char* fmt, ...) {
+     va_end(args);
+     std::fputs(message, stderr);
+     std::fflush(stderr);
++#if defined(__ANDROID__)
++    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", message);
++#endif
+     crash_log_write(message);
+     runtime_trace_dump_recent(96);
+     std::abort();
+@@ -713,7 +745,13 @@ extern "C" int runtime_bridge_interpret(uint32_t entry_pc, bool entry_thumb,
+     // invalid here — drive forward and heal to native at the first static entry
+     // so the recompiled intr_main reaches its iret. (forced_stop_pc != 0 is the
+     // sljit gate's bounded pass — never an IRQ continuation.)
+-    const bool irq_cont = (g_irq_nest_depth != 0u) && (forced_stop_pc == 0u);
++    // V-Rally 3 fix2: handler entry itself can miss while nest depth is
++    // already raised but the bridge was entered as a plain call; IRQ mode
++    // at entry also marks an IRQ continuation so the BIOS iret (0x138)
++    // runs natively and pops the 0x18 IRQ frame instead of leaking it.
++    const bool irq_cont = ((g_irq_nest_depth != 0u) ||
++                           ((g_cpu.cpsr & 0x1Fu) == 0x12u)) &&
++                          (forced_stop_pc == 0u);
+ 
+     // 2026-10-09: every dispatch miss logs one line of entry context —
+     // misses are rare in steady state, and the wrong-mode/computed-reach
+@@ -866,12 +904,18 @@ extern "C" int runtime_bridge_interpret(uint32_t entry_pc, bool entry_thumb,
+             report_bridge_state();
+             runtime_trace_dump_recent(96);
+             fatal_abort("runtime_arm: SELF-HEAL bridge hit interpreter %s at "
+-                "pc=0x%08X while bridging dispatch miss 0x%08X. The reference "
+-                "interpreter cannot execute this op; add its lowering in "
++                "pc=0x%08X raw=0x%08X mode=%s cpsr=0x%08X "
++                "r0=0x%08X r1=0x%08X r2=0x%08X r3=0x%08X sp=0x%08X "
++                "lr=0x%08X near=[%08X %08X %08X %08X] while bridging "
++                "dispatch miss 0x%08X. The reference interpreter cannot "
++                "execute this op; add its lowering in "
+                 "src/armv4t/interpreter.cpp.\n",
+                 r == armv4t::Interpreter::Result::Undefined ? "Undefined"
+                                                             : "NotImplemented",
+-                pc, entry_pc);
++                pc, insn.raw, was_thumb ? "thumb" : "arm", g_cpu.cpsr,
++                cpu.R[0], cpu.R[1], cpu.R[2], cpu.R[3], cpu.R[13],
++                cpu.R[14], bus->read32(pc - 8), bus->read32(pc - 4),
++                bus->read32(pc), bus->read32(pc + 4), entry_pc);
+         }
+ 
+         if (r == armv4t::Interpreter::Result::Swi) {
+@@ -994,7 +1038,8 @@ extern "C" int runtime_bridge_interpret(uint32_t entry_pc, bool entry_thumb,
+         // g_irq_iret_depth via runtime_exception_return) and terminate
+         // runtime_irq()'s drive loop.
+         if ((irq_cont || top_level) && (cpu.R[15] & ~1u) != entry_pc &&
+-            runtime_has_static_entry(cpu.R[15], cpu.thumb ? 1 : 0)) {
++            (runtime_has_static_entry(cpu.R[15], cpu.thumb ? 1 : 0) ||
++             (cpu.R[15] & ~1u) == 0x138u || (cpu.R[15] & ~1u) == 0x18u)) {
+             break;
+         }
+ 
+diff --git a/src/runtime/touch_controls_ui.h b/src/runtime/touch_controls_ui.h
+index 0150afc..32d33a5 100644
+--- a/src/runtime/touch_controls_ui.h
++++ b/src/runtime/touch_controls_ui.h
+@@ -6,6 +6,9 @@
+ namespace gbarecomp {
+ 
+ inline constexpr char kTouchControlsUiKey[] = "input.touch_controls";
++inline constexpr char kTouchLayoutEditUiKey[] = "input.touch_layout_edit";
++inline constexpr char kTouchScaleUiKey[] = "input.touch_scale";
++inline constexpr char kTouchOpacityUiKey[] = "input.touch_opacity";
+ 
+ inline RecompRuntimeUiItem touch_controls_ui_item() {
+     RecompRuntimeUiItem item{};
+@@ -30,4 +33,36 @@ inline int touch_controls_ui_set(HostWindow* window, int value) {
+     return 1;
+ }
+ 
++namespace touch_layout_ui {
++inline RecompRuntimeUiItem edit_item() {
++    RecompRuntimeUiItem item{};
++    item.key = kTouchLayoutEditUiKey;
++    item.section = "Input";
++    item.label = "Edit touch layout";
++    item.description = "Drag each on-screen button, including Menu, to where you want it, then tap DONE. RESET restores the default layout.";
++    item.type = RECOMP_RUNTIME_UI_ACTION;
++    return item;
++}
++inline RecompRuntimeUiItem scale_item() {
++    RecompRuntimeUiItem item{};
++    item.key = kTouchScaleUiKey;
++    item.section = "Input";
++    item.label = "Touch button size %";
++    item.description = "Size of the on-screen buttons.";
++    item.type = RECOMP_RUNTIME_UI_INT;
++    item.minimum = 70; item.maximum = 140; item.step = 5;
++    return item;
++}
++inline RecompRuntimeUiItem opacity_item() {
++    RecompRuntimeUiItem item{};
++    item.key = kTouchOpacityUiKey;
++    item.section = "Input";
++    item.label = "Touch button opacity %";
++    item.description = "How solid the on-screen buttons look.";
++    item.type = RECOMP_RUNTIME_UI_INT;
++    item.minimum = 30; item.maximum = 100; item.step = 5;
++    return item;
++}
++}  // namespace touch_layout_ui
++
+ }  // namespace gbarecomp
+diff --git a/src/runtime/touch_input.h b/src/runtime/touch_input.h
+index 27b9461..b7b5b57 100644
+--- a/src/runtime/touch_input.h
++++ b/src/runtime/touch_input.h
+@@ -180,6 +180,9 @@ struct TouchPresentation {
+     int drawable_width = 960, drawable_height = 640;
+     PresentationLayout layout{0, 0, 960, 640, 4};
+     int view_width = 240, view_height = 160;
++    // Anamorphic presentation crop: layout shows only the bottom
++    // (view_height - crop_top_rows) logical rows, bottom-aligned.
++    int crop_top_rows = 0;
+     std::uint32_t extra_left = 0, extra_right = 0, extra_top = 0, extra_bottom = 0;
+     float drawable_px_per_mm = 6.0f;
+     TouchFrameInfo::Insets safe_insets{};
+diff --git a/tests/host_input/touch_controls_contract.cpp b/tests/host_input/touch_controls_contract.cpp
+index b5bb83a..b924ee5 100644
+--- a/tests/host_input/touch_controls_contract.cpp
++++ b/tests/host_input/touch_controls_contract.cpp
+@@ -79,6 +79,55 @@ int main(int argc, char** argv) {
+     SDL_Joystick* pad = device >= 0 ? SDL_JoystickOpen(device) : nullptr;
+     check(pad != nullptr, "native virtual controller"); if (!pad) return 1;
+     SDL_setenv("GBARECOMP_TOUCH_CONTROLS", "1", 1);
++    {
++        // A layout saved before Menu was draggable: the 7 game controls are
++        // present but there is no pad_menu_x/y. Menu must keep its default
++        // top-centre spot, not jump to fraction 0,0 in the corner.
++        const auto old_dir = dir / "old-config";
++        std::filesystem::create_directories(old_dir);
++        { std::ofstream file(old_dir / "config.ini");
++          file << "[Touch]\npad_visible = 1\n"
++                  "pad_dpad_x = 0.15\npad_dpad_y = 0.75\n"
++                  "pad_a_x = 0.9\npad_a_y = 0.7\n"
++                  "pad_b_x = 0.8\npad_b_y = 0.8\n"
++                  "pad_l_x = 0.1\npad_l_y = 0.08\n"
++                  "pad_r_x = 0.9\npad_r_y = 0.08\n"
++                  "pad_select_x = 0.45\npad_select_y = 0.93\n"
++                  "pad_start_x = 0.55\npad_start_y = 0.93\n"; }
++        gbarecomp::HostWindow touch; check(touch.open(3, 240, 160, "Old touch config"), "old-config window");
++        touch.configure_touch(false, 0, 1, true);
++        touch.set_touch_config_dir(old_dir.string().c_str());
++        const auto item = gbarecomp::touch_controls_ui_item();
++        RecompRuntimeUiConfig config{};
++        config.title = "Touch settings contract"; config.items = &item; config.item_count = 1;
++        config.callbacks.context = &touch;
++        config.callbacks.get_value = [](void* c, const RecompRuntimeUiItem*, int* v) {
++            return gbarecomp::touch_controls_ui_get(static_cast<gbarecomp::HostWindow*>(c), v);
++        };
++        config.callbacks.set_value = [](void* c, const RecompRuntimeUiItem*, int v) {
++            return gbarecomp::touch_controls_ui_set(static_cast<gbarecomp::HostWindow*>(c), v);
++        };
++        auto* ui = recomp_runtime_ui_create(&config); check(ui != nullptr, "old-config menu model");
++        touch.set_runtime_ui(ui);
++        std::vector<std::uint8_t> rgb(240 * 160 * 3);
++#if defined(GBARECOMP_TOUCH_CAPTURE)
++        capture_next_present = true;
++#endif
++        touch.present(rgb.data());
++#if defined(GBARECOMP_TOUCH_CAPTURE)
++        check(!capture_rgba.empty(), "capture old-config host chrome");
++        if (!capture_rgba.empty()) {
++            auto lit = [&](float fx, float fy) {
++                const auto pixel = (std::size_t(capture_height * fy) * capture_width +
++                                    std::size_t(capture_width * fx)) * 4;
++                return capture_rgba[pixel] || capture_rgba[pixel + 1] || capture_rgba[pixel + 2];
++            };
++            check(lit(0.5f, 0.061f), "pre-Menu-drag config keeps Menu at its default spot");
++            check(!lit(0.04f, 0.03f), "pre-Menu-drag config does not move Menu to the corner");
++        }
++#endif
++        touch.set_runtime_ui(nullptr); recomp_runtime_ui_destroy(ui);
++    }
+     {
+         gbarecomp::HostWindow touch; check(touch.open(3, 240, 160, "Touch controls contract"), "touch-capable native window");
+         touch.configure_touch(false, 0, 1, true);
+@@ -181,12 +230,114 @@ int main(int argc, char** argv) {
+             std::fprintf(stderr, "long press: %s\n", hub.diagnostics_json().c_str());
+         check(recomp_runtime_ui_is_open(ui), "native long-press deadline opens Settings with hidden buttons");
+         finger(SDL_FINGERUP, 2, 0.5f, 0.5f);
+-        recomp_runtime_ui_close(ui); touch.set_runtime_ui(nullptr); recomp_runtime_ui_destroy(ui);
++        recomp_runtime_ui_close(ui);
++        SDL_Delay(300); // synthetic-mouse handoff, as above
++
++        // Menu is a draggable editor control like the game buttons. Window
++        // is 720x480 at 96 dpi: Menu defaults to (0.5, 0.061), A to
++        // (0.945, 0.785), DONE to (0.432, 0.142), RESET to (0.568, 0.142).
++        check(gbarecomp::touch_controls_ui_set(&touch, 1), "show pad for layout edit");
++        touch.present(rgb.data());
++        touch.begin_pad_layout_edit();
++        finger(SDL_FINGERDOWN, 4, 0.5f, 0.061f);
++        check(!recomp_runtime_ui_is_open(ui), "grabbing Menu in the editor does not open Settings");
++        const auto editing_a = finger(SDL_FINGERDOWN, 5, 0.945f, 0.785f);
++        check((editing_a.keyinput & 1u) != 0, "grabbing A in the editor sends no button to the game");
++        finger(SDL_FINGERMOTION, 5, 0.90f, 0.70f);   // second finger drags A
++        finger(SDL_FINGERMOTION, 4, 0.15f, 0.30f);   // while the first drags Menu
++        finger(SDL_FINGERUP, 5, 0.90f, 0.70f);
++        finger(SDL_FINGERUP, 4, 0.15f, 0.30f);
++        check(!recomp_runtime_ui_is_open(ui), "dragging Menu never opens Settings");
++        {
++            std::ifstream file(dir / "config.ini");
++            const std::string saved((std::istreambuf_iterator<char>(file)), {});
++            check(saved.find("pad_menu_x = 0.15") != std::string::npos &&
++                  saved.find("pad_menu_y = 0.3") != std::string::npos,
++                  "dragged Menu position persists in config.ini [Touch]");
++            check(saved.find("pad_a_x") != std::string::npos,
++                  "simultaneous A drag persists alongside Menu");
++        }
++        finger(SDL_FINGERDOWN, 4, 0.432f, 0.142f);  // DONE
++        finger(SDL_FINGERUP, 4, 0.432f, 0.142f);
++        finger(SDL_FINGERDOWN, 4, 0.15f, 0.30f);    // Menu at its new spot
++        check(recomp_runtime_ui_is_open(ui), "tapping Menu at its dragged spot opens Settings");
++        finger(SDL_FINGERUP, 4, 0.15f, 0.30f);
++        recomp_runtime_ui_close(ui);
++        SDL_Delay(300); // synthetic-mouse handoff, as above
++        finger(SDL_FINGERDOWN, 4, 0.5f, 0.061f);    // Menu's old spot
++        check(!recomp_runtime_ui_is_open(ui), "Menu's old spot no longer opens Settings");
++        finger(SDL_FINGERUP, 4, 0.5f, 0.061f);
++
++        // RESET restores Menu (and the game controls) to the defaults.
++        touch.begin_pad_layout_edit();
++        finger(SDL_FINGERDOWN, 4, 0.568f, 0.142f);  // RESET
++        finger(SDL_FINGERUP, 4, 0.568f, 0.142f);
++        finger(SDL_FINGERDOWN, 4, 0.432f, 0.142f);  // DONE
++        finger(SDL_FINGERUP, 4, 0.432f, 0.142f);
++        {
++            std::ifstream file(dir / "config.ini");
++            const std::string saved((std::istreambuf_iterator<char>(file)), {});
++            check(saved.find("pad_menu_x") == std::string::npos &&
++                  saved.find("pad_a_x") == std::string::npos,
++                  "RESET clears the saved Menu and game-control positions");
++        }
++        finger(SDL_FINGERDOWN, 4, 0.5f, 0.061f);
++        check(recomp_runtime_ui_is_open(ui), "after RESET, Menu opens Settings from its default spot");
++        finger(SDL_FINGERUP, 4, 0.5f, 0.061f);
++        recomp_runtime_ui_close(ui);
++        SDL_Delay(300);
++
++        // Drag Menu once more and leave it saved, so the reopened session
++        // below can prove the position survives a restart. Hide the pad
++        // again for that session's saved-Off check.
++        touch.begin_pad_layout_edit();
++        finger(SDL_FINGERDOWN, 4, 0.5f, 0.061f);
++        finger(SDL_FINGERMOTION, 4, 0.2f, 0.25f);
++        finger(SDL_FINGERUP, 4, 0.2f, 0.25f);
++        finger(SDL_FINGERDOWN, 4, 0.432f, 0.142f);  // DONE
++        finger(SDL_FINGERUP, 4, 0.432f, 0.142f);
++        check(gbarecomp::touch_controls_ui_set(&touch, 0), "hide pad again after layout edit");
++        touch.set_runtime_ui(nullptr); recomp_runtime_ui_destroy(ui);
+     }
+     {
+         gbarecomp::HostWindow touch; check(touch.open(3), "reopen hidden session");
+         touch.set_touch_config_dir(dir.string().c_str()); touch.configure_touch(false, 0, 1, true);
+         check(!touch.touch_pad_visible(), "saved Off survives restart and a visible title default");
++        {
++            // Menu was left dragged to (0.2, 0.25); with the pad hidden it is
++            // the only chrome, so the capture proves the spot survived. It is
++            // drawn only with a runtime UI attached, as in the real game.
++            const auto item = gbarecomp::touch_controls_ui_item();
++            RecompRuntimeUiConfig config{};
++            config.title = "Touch settings contract"; config.items = &item; config.item_count = 1;
++            config.callbacks.context = &touch;
++            config.callbacks.get_value = [](void* c, const RecompRuntimeUiItem*, int* v) {
++                return gbarecomp::touch_controls_ui_get(static_cast<gbarecomp::HostWindow*>(c), v);
++            };
++            config.callbacks.set_value = [](void* c, const RecompRuntimeUiItem*, int v) {
++                return gbarecomp::touch_controls_ui_set(static_cast<gbarecomp::HostWindow*>(c), v);
++            };
++            auto* ui = recomp_runtime_ui_create(&config); check(ui != nullptr, "reopened menu model");
++            touch.set_runtime_ui(ui);
++            std::vector<std::uint8_t> rgb(240 * 160 * 3);
++#if defined(GBARECOMP_TOUCH_CAPTURE)
++            capture_next_present = true;
++#endif
++            touch.present(rgb.data());
++#if defined(GBARECOMP_TOUCH_CAPTURE)
++            check(!capture_rgba.empty(), "capture reopened host chrome");
++            if (!capture_rgba.empty()) {
++                auto lit = [&](float fx, float fy) {
++                    const auto pixel = (std::size_t(capture_height * fy) * capture_width +
++                                        std::size_t(capture_width * fx)) * 4;
++                    return capture_rgba[pixel] || capture_rgba[pixel + 1] || capture_rgba[pixel + 2];
++                };
++                check(lit(0.2f, 0.25f), "dragged Menu spot survives restart");
++                check(!lit(0.5f, 0.061f), "Menu does not return to its default spot after restart");
++            }
++#endif
++            touch.set_runtime_ui(nullptr); recomp_runtime_ui_destroy(ui);
++        }
+         std::ifstream file(dir / "config.ini"); const std::string saved((std::istreambuf_iterator<char>(file)), {});
+         check(saved.find("Keep=73") != std::string::npos, "unrelated settings preserved");
+         check(gbarecomp::touch_controls_ui_set(&touch, 1), "save explicit On");
+diff --git a/tests/ppu/vertical_obj_test.cpp b/tests/ppu/vertical_obj_test.cpp
+index 6c44d1a..e3c0eaf 100644
+--- a/tests/ppu/vertical_obj_test.cpp
++++ b/tests/ppu/vertical_obj_test.cpp
+@@ -116,4 +116,32 @@ int main() {
+     render(); CHECK(!red(115,0));
+     gba::g_ws_tilemap_provider=nullptr;gba::g_ws_authored_margin_layers=0;
+     std::puts("vertical OBJ attribution, raw OAM exclusion and top-edge HUD passed");
++
++    // Native-width opt-in: an anamorphic-crop title relocates its top HUD
++    // sprite down into the visible band. Without the opt-in the provider
++    // is expanded-view-only and the sprite stays at its hardware Y.
++    {
++        auto native_ppu=std::make_unique<test_gpu::Ppu>();
++        std::array<std::uint8_t,0x400> nio{},noam{},npal{};
++        std::array<std::uint8_t,0x18000> nvram{};
++        for(unsigned i=0;i<128;++i) noam[i*8+1]=2; // hide all
++        noam[0]=6; noam[1]=0; noam[2]=50;          // OBJ0 8x8 at (50,6)
++        npal[0x202]=31;                            // OBJ palette 1 = red
++        for(unsigned i=0;i<32;++i)nvram[0x10000+i]=0x11;
++        std::vector<std::uint8_t> rgb(240*160*3);
++        auto red_at=[&](unsigned x,unsigned y) {
++            const auto* p=rgb.data()+(y*240+x)*3;
++            return p[0]>200&&p[1]==0&&p[2]==0;
++        };
++        object_y=31;
++        gba::g_ws_obj_attr_y_provider=authorize;
++        native_ppu->render(rgb.data(),0x1040,nio.data(),nvram.data(),noam.data(),npal.data());
++        CHECK(red_at(52,8) && !red_at(52,33)); // no opt-in: hardware Y
++        gba::g_ws_obj_attr_y_provider_native=1;
++        native_ppu->render(rgb.data(),0x1040,nio.data(),nvram.data(),noam.data(),npal.data());
++        CHECK(!red_at(52,8) && red_at(52,33)); // opt-in: relocated
++        gba::g_ws_obj_attr_y_provider_native=0;
++        gba::g_ws_obj_attr_y_provider=nullptr;
++        std::puts("native-width HUD Y relocation opt-in passed");
++    }
+ }
