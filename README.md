@@ -1,4 +1,7 @@
-# VRally3Recomp v1.0.1
+## VRally3Recomp v1.0.1
+
+Autor: **Ivanprestef2**. Proyecto desarrollado con asistencia de IA (Muse,
+bajo dirección y pruebas de Ivanprestef2).
 
 Puerto nativo (recompilación estática) de **V-Rally 3 (GBA, Europa, AVRP)**
 para Android, Windows y Linux, mantenido por
