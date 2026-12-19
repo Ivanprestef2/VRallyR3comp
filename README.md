@@ -34,7 +34,7 @@ Copia soportada (única verificada):
 Otras revisiones/regiones no están verificadas y probablemente fallen la
 verificación de hash o la cobertura de funciones.
 
-## Cambios en v1.0.2 (sin publicar aún)
+## Cambios en v1.0.2
 
 - **FPS dinámicos 30/45/60/75/90/120/144** ajustados al refresco de la
   pantalla, con la velocidad del juego siempre a 59,7275 Hz.
