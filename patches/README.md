@@ -19,7 +19,7 @@ propio GBARecomp en el commit de arriba.
 ## Cambios
 
 - `gbarecomp-vrally3.patch` — contra el commit de GBARecomp indicado
-  (19 archivos, +1230/−138). Incluye, entre otros:
+  (20 archivos, +1512/−166). Incluye, entre otros:
   - variantes `code_copy` que comparten dirección RAM (IRQ de menús/carrera,
     mixer) coexistiendo verificadas por bytes (`ram_templates.cpp`);
   - puente intérprete: continuación IRQ y retorno de interrupción sin fugar
@@ -32,6 +32,11 @@ propio GBARecomp en el commit de arriba.
     (`GbaSetupActivity.java`);
   - perfil de build release (`GbaBuildProfile.cmake`) y contratos de test
     táctil/PPU actualizados;
+  - frame rate de presentación 30/45/60/75/90/120/144 (Display,
+    persistente en `[Display] frame_rate_cap`, clamp al refresco real de
+    la pantalla; el guest nunca cambia de velocidad: <60 salta presents,
+    >60 re-presenta dentro de la espera del pacer) en `runtime.cpp` +
+    `host_window.*`;
   - presentación de escritorio v1.0.1: ventana redimensionable, destino
     centrado con aspecto desde el tamaño vivo (sin logical size en
     escritorio), menú Display usable a 480p, marcador de sesión en

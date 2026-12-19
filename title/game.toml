@@ -37,6 +37,7 @@ window_title = "V-Rally 3"
 
 [video]
 screen = "frontlit"
+sharp_filter = true
 view_width = 240
 resize_view = false
 

@@ -49,18 +49,14 @@ namespace {
 // neither callback is installed, so the guest runs byte-identically and no
 // fast path is disabled.
 //
-// Fix10: the crop alone hid the top HUD (TIME at OBJ0 y=6 vanished, POS at
-// OBJ1/2 y=30 sat on the edge). The HUD is OBJ, not bitmap: OBJ0 TIME,
-// OBJ1/2 POS, OBJ3/4 damage column (or lap times in Cross), all opaque
-// priority-0, non-affine, y in [6,60]; the sky/mountains are priority-1
-// OBJ18+ and the dust is affine semi-transparent OBJ8-17, so they are
-// trivially separable. While the crop is active the presentation Y
-// provider shifts OBJ0-4 down by exactly the crop height, so the HUD
-// keeps its native position inside the 240x135 visible band, undeformed,
-// and guest OAM/saves are untouched. Pause/menus stop the V3D, so crop
-// and shift turn off together and those screens stay faithful. Splitting
-// the crop top/bottom was rejected: TIME spans y=6..22, so any top crop
-// that keeps it would push the car/dust/speed area off the bottom.
+// The crop alone hid the top HUD. The HUD is OBJ, not bitmap; an OAM
+// dump in race (frame 5640) shows it in OBJ18-25 (BEST TIME/TIME y=6,
+// POS y=30, damage column y=28/60) plus direction arrow OBJ36 (y=32).
+// While the crop is active the presentation Y provider shifts those
+// slots down by exactly the crop height, so the HUD keeps its native
+// position inside the 240x135 visible band, undeformed, and guest
+// OAM/saves are untouched. The crop is gated on the race signature
+// (see race_scene_active), so menus/pause stay faithful 3:2.
 // ---------------------------------------------------------------------------
 
 constexpr std::uint32_t kRecipTableBegin = 0x080A1718u;
@@ -84,9 +80,45 @@ void note_v3d_activity() {
     g_last_v3d_frame = g_frame;
 }
 
+// Race-scene signature, sampled once per frame from guest IO/OAM.
+// V3D activity alone does NOT mean "race": the menus render 3D objects
+// with the same engine (rotating mode sign, stage map, helmet), and
+// gating the crop on V3D activity alone cropped those menus (verified
+// by capture: V-Rally Mode logo and Stage Information header cut).
+// Empirically (VRALLY_WIDE_DEBUG=1 sweep, boot -> menus -> race):
+// menus/boot have BG2CNT=0x0040, BLDCNT=0x00F4 and OBJ18 parked
+// (attr0=0x00F8); the race has BG2CNT=0x0000, BLDCNT=0x2440 and the
+// priority-1 sky OBJ18+ active. Require the race signature, recently.
+std::uint64_t g_last_race_frame = 0;
+bool g_race_seen = false;
+
+void update_race_signature() {
+    auto* bus = gbarecomp::active_bus();
+    if (!bus) return;
+    const std::uint8_t* oam = bus->oam_ptr();
+    const unsigned obj18_attr0 = oam[18 * 8] | (oam[18 * 8 + 1] << 8);
+    // Race HUD OBJ18: parked at y=0xF8 in menus, on-screen in race.
+    const bool sky_obj_active = (obj18_attr0 & 0xFFu) < 160u;
+    if (bus->read16(0x0400000Cu) == 0x0000u &&      // BG2CNT
+        (bus->read16(0x04000050u) & 0x00C0u) == 0x0040u &&  // BLDCNT alpha
+        sky_obj_active) {
+        g_race_seen = true;
+        g_last_race_frame = g_frame;
+    }
+}
+
+bool race_scene_active() {
+    // Hysteresis: the V3D engine only rasterizes every ~3 PPU frames, so
+    // a 2-frame gate can drop the crop (and the HUD shift) for a single
+    // frame between race updates -- visible as flickering bars/HUD.
+    // 8 frames (~134 ms) bridges race cadence jitter while menus/pause
+    // still return to the faithful 3:2 view almost immediately.
+    return g_v3d_seen && g_frame - g_last_v3d_frame <= 8 &&
+           g_race_seen && g_frame - g_last_race_frame <= 8;
+}
+
 bool wide_scene_active() {
-    return g_wide_enabled && g_v3d_seen &&
-           g_frame - g_last_v3d_frame <= 2;
+    return g_wide_enabled && race_scene_active();
 }
 
 // [[alu_immediate_override]] sites: horizontal clip coefficient 93 -> 79.
@@ -137,23 +169,24 @@ int wide_rom_read32_override(std::uint32_t address, std::uint32_t original,
     return 1;
 }
 
-// Fix10 HUD relocation: while the anamorphic crop is active, shift the
-// top HUD sprites (OBJ0-4, opaque, priority 0, non-affine) down by the
-// crop height so TIME/POS/damage stay fully visible at their native
-// offset inside the visible band. Everything else (priority-1 sky OBJ,
-// affine dust, parked sprites) keeps its hardware Y. Presentation only:
-// guest OAM is never modified, and with the crop inactive (menus, pause,
-// garage, option off) this returns 0 for every sprite.
+// HUD relocation: while the anamorphic crop is active, shift the top
+// HUD sprites down by the crop height so TIME/POS/damage/arrow stay
+// fully visible at their native offset inside the visible band.
+// Empirically (OAM dump in race, frame 5640) the top HUD lives in
+// OBJ18-25 (BEST TIME/TIME y=6, POS y=30, damage column y=28/60) plus
+// the direction arrow OBJ36 (y=32) -- NOT OBJ0-4 as an earlier version
+// assumed, which left the top HUD cropped (verified by capture).
+// Presentation only: guest OAM is never modified, and with the crop
+// inactive (menus, pause, garage, option off) this returns 0.
 int wide_hud_obj_y_provider(int index, std::uint16_t attr0,
-                            std::uint16_t /*attr1*/, std::uint16_t attr2,
-                            int* out_y) {
-    if (!wide_scene_active() || index > 4) return 0;
-    if (attr0 & 0x0100u) return 0;             // affine (dust)
-    if (((attr0 >> 10) & 3u) != 0) return 0;   // opaque only
-    if (((attr2 >> 10) & 3u) != 0) return 0;   // priority 0 only
+                            std::uint16_t /*attr1*/,
+                            std::uint16_t /*attr2*/, int* out_y) {
+    if (!wide_scene_active()) return 0;
+    if (!((index >= 18 && index <= 25) || index == 36)) return 0;
+    if (attr0 & 0x0100u) return 0;             // affine: not HUD
     int sy = attr0 & 0xFFu;
     if (sy >= 160) sy -= 256;
-    if (sy < 0 || sy >= 64) return 0;          // top HUD band only
+    if (sy < 0 || sy >= 96) return 0;          // top HUD band only
     *out_y = sy + kCropTopRows;
     return 1;
 }
@@ -247,8 +280,41 @@ void save_wide_config(bool enabled) {
 void apply_z_hooks(); // fix11, defined below
 void wide_extended_view_frame(const gbarecomp::ExtendedViewFrameInfo* frame) {
     if (frame) g_frame = frame->frame_count;
+    update_race_signature();
     apply_wide_hooks(); // survive the runtime's per-run hook reset
     apply_z_hooks();    // mod_runtime disables function hooks on mod reset
+    // VRALLY_WIDE_DEBUG=1: scene-gate diagnostics (menu vs race IO/OAM).
+    static const bool wide_debug = [] {
+        const char* env = std::getenv("VRALLY_WIDE_DEBUG");
+        return env && env[0] == '1';
+    }();
+    if (wide_debug && g_frame % 120 == 0) {
+        if (auto* bus = gbarecomp::active_bus()) {
+            const std::uint8_t* oam = bus->oam_ptr();
+            const std::uint8_t* iw = bus->iwram_ptr();
+            auto rd16 = [](const std::uint8_t* p) {
+                return unsigned(p[0] | (p[1] << 8));
+            };
+            std::fprintf(stderr,
+                "[vrally3] wide-debug frame=%llu active=%d v3d_age=%llu "
+                "dispcnt=%04x bg2cnt=%04x bldcnt=%04x fb=%08x "
+                "obj0=%04x/%04x/%04x obj1=%04x/%04x/%04x "
+                "obj18=%04x/%04x/%04x\n",
+                static_cast<unsigned long long>(g_frame),
+                wide_scene_active() ? 1 : 0,
+                static_cast<unsigned long long>(
+                    g_v3d_seen ? g_frame - g_last_v3d_frame : 9999),
+                bus->read16(0x04000000u), bus->read16(0x0400000Cu),
+                bus->read16(0x04000050u),
+                unsigned(iw[0x3A84] | (iw[0x3A85] << 8) |
+                         (iw[0x3A86] << 16) |
+                         (std::uint32_t(iw[0x3A87]) << 24)),
+                rd16(oam), rd16(oam + 2), rd16(oam + 4),
+                rd16(oam + 8), rd16(oam + 10), rd16(oam + 12),
+                rd16(oam + 18 * 8), rd16(oam + 18 * 8 + 2),
+                rd16(oam + 18 * 8 + 4));
+        }
+    }
 }
 
 void wide_presentation_request(
@@ -287,8 +353,9 @@ int wide_ui_set(const char* key, int value) {
 }
 
 #ifdef VRALLY_HAVE_RUNTIME_UI
-const char* const kZChoices[] = {"Off", "1x", "2x", "4x", "8x"};
-const int kZChoiceValues[] = {0, 1, 2, 4, 8};
+const char* const kZChoices[] = {"Off", "1x", "2x", "3x", "4x",
+                                 "5x", "6x", "7x", "8x"};
+const int kZChoiceValues[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
 const RecompRuntimeUiItem kWideUiItems[] = {
     {
         kWideUiKey,
@@ -307,17 +374,18 @@ const RecompRuntimeUiItem kWideUiItems[] = {
         "3D z-buffer resolution (experimental)",
         "Race only: re-renders the 3D track/objects host-side with a "
         "z-buffer at this resolution (real detail, no corner artifacts). "
-        "HUD, sky, car, trees and particles stay as authored. 1x only "
-        "fixes depth/corners; 4x/8x may cost FPS. Menus unchanged.",
+        "HUD, sky, car, trees and particles stay as authored (240x160), "
+        "so only the 3D layer gains detail. 2x-4x recommended with "
+        "Sharp filtering; higher scales may cost FPS. Menus unchanged.",
         RECOMP_RUNTIME_UI_CHOICE,
         0, 8, 1,
-        kZChoices, 5, kZChoiceValues,
+        kZChoices, 9, kZChoiceValues,
     },
 };
 #endif
 
 // ---------------------------------------------------------------------------
-// Fix11: experimental 3D z-buffer resolution (Off/1x/2x/4x/8x, default Off).
+// Fix11: experimental 3D z-buffer resolution (Off/1x-8x, default Off).
 //
 // The guest V3D engine projects camera-space polygons destructively into a
 // painter queue with no z (see host-fix10-z/NOTAS-FIX10-Z.md). Decline-only
@@ -346,9 +414,13 @@ const RecompRuntimeUiItem kWideUiItems[] = {
 constexpr const char* kZUiKey = "display.zbuffer_resolution";
 constexpr const char* kZHookId = "vrally3-zres";
 
-int g_z_scale = 0;        // 0 off, else 1/2/4/8
+int g_z_scale = 0;        // 0 off, else 1..8
 bool g_z_env_forced = false;
 bool g_z_debug = false;
+int g_z_protect_mode = 0; // 0 off (default: HD scenario only), 1 centre, 2 block, 3 block+components
+int g_z_protect_dilate = 2;
+int g_z_protect_gap = 12;
+int g_z_protect_thresh = 11;
 std::uint64_t g_z_last_raster_frame = 0;
 bool g_z_raster_seen = false;
 int g_z_current_page = -1; // bitmap page the guest is drawing into
@@ -370,6 +442,11 @@ struct ZPage {
     std::vector<std::uint16_t> colors; // (240*scale) x (160*scale) RGB555
     std::vector<std::uint8_t> mask;    // same extent
     std::vector<std::uint8_t> scene;   // 240x160 scene-only guest indices
+    // Scene indices adjusted per presented frame (see provider): pixels
+    // belonging to a guest overlay are marked so the PPU keeps the guest
+    // pixel even where the overlay colour coincides with the scene.
+    std::vector<std::uint8_t> scene_adj;
+    std::uint64_t scene_adj_frame = ~std::uint64_t(0);
     int scale = 0;
     bool scene_valid = false;
 };
@@ -425,7 +502,12 @@ int z_capture_poly(std::uint32_t kind, std::uint32_t state_addr,
     if (!g_z_polys.empty() && g_z_raster_seen &&
         g_frame - g_z_last_raster_frame > 30)
         g_z_polys.clear();
-    if (g_z_polys.size() < 512) g_z_polys.push_back(poly);
+    // Capture cap: silently dropping polygons past a small cap loses
+    // whole objects (trackside vegetation is captured in the object
+    // pass, after the track). 2048 is far above observed race counts
+    // and still bounded; drops are counted for the debug log.
+    if (g_z_polys.size() < 2048) g_z_polys.push_back(poly);
+    else ++g_z_bad;
     return 0; // decline: guest body runs intact
 }
 
@@ -484,7 +566,9 @@ void z_render_frame() {
         i = j;
     }
     std::uint64_t covered = 0;
+    std::uint64_t covered_type[8] = {}; std::uint64_t polys_type[2][8] = {};
     for (const ZPoly* poly : order) {
+        ++polys_type[poly->kind & 1][poly->type & 7];
         if (poly->type == 2) continue; // guest raster skips type 2
         if (poly->type != 1 && poly->type != 3) continue;
         std::int64_t tex_off = -1;
@@ -557,28 +641,25 @@ void z_render_frame() {
                 std::size_t at = std::size_t(py) * W + px0;
                 for (int px = px0; px <= px1; ++px, ++at) {
                     if (inv_z > zbuf[at]) {
-                        {
-                            zbuf[at] = inv_z;
-                            const float z = 1.0f / inv_z;
-                            std::uint8_t index = flat_index;
-                            if (poly->type == 3) {
-                                const int u = int(std::floor(uz * z)) & 0xFF;
-                                const int v = int(std::floor(vz * z)) & 0xFF;
-                                index = ew[tex_off + (v << 8) + u];
-                            }
-                            if (index != 0) {
-                                if (!out.mask[at]) ++covered;
-                                out.mask[at] = 1;
-                                out.colors[at] = std::uint16_t(
-                                    pal[index * 2] |
-                                    (std::uint16_t(pal[index * 2 + 1]) << 8));
-                            } else {
-                                // Texture hole: depth still occludes
-                                // farther polygons, sky OBJ shows through.
-                                if (out.mask[at]) --covered;
-                                out.mask[at] = 0;
-                            }
+                        const float z = 1.0f / inv_z;
+                        std::uint8_t index = flat_index;
+                        if (poly->type == 3) {
+                            const int u = int(std::floor(uz * z)) & 0xFF;
+                            const int v = int(std::floor(vz * z)) & 0xFF;
+                            index = ew[tex_off + (v << 8) + u];
                         }
+                        if (index != 0) {
+                            zbuf[at] = inv_z;
+                            if (!out.mask[at]) { ++covered; ++covered_type[poly->type & 7]; }
+                            out.mask[at] = 1;
+                            out.colors[at] = std::uint16_t(
+                                pal[index * 2] |
+                                (std::uint16_t(pal[index * 2 + 1]) << 8));
+                        }
+                        // Texture hole (index 0): write neither colour nor
+                        // depth. The guest painter leaves whatever was
+                        // behind visible through canopy holes; occluding
+                        // with depth perforated near foliage at scale.
                     }
                     inv_z += d_inv; uz += d_uz; vz += d_vz;
                 }
@@ -599,6 +680,18 @@ void z_render_frame() {
                      static_cast<unsigned long long>(covered), W * H, ms,
                      g_z_render_ms_total / double(g_z_renders),
                      static_cast<unsigned long long>(g_z_bad));
+    if (g_z_debug && (g_z_renders % 20 == 1))
+        std::fprintf(stderr,
+                     "[vrally3] zres polys track t1=%llu t2=%llu t3=%llu "
+                     "objects t1=%llu t2=%llu t3=%llu covered t1=%llu t3=%llu\n",
+                     (unsigned long long)polys_type[0][1],
+                     (unsigned long long)polys_type[0][2],
+                     (unsigned long long)polys_type[0][3],
+                     (unsigned long long)polys_type[1][1],
+                     (unsigned long long)polys_type[1][2],
+                     (unsigned long long)polys_type[1][3],
+                     (unsigned long long)covered_type[1],
+                     (unsigned long long)covered_type[3]);
     g_z_polys.clear();
 }
 
@@ -616,7 +709,11 @@ int z_hook(std::uint32_t addr, int /*thumb*/, ArmCpuState* cpu) {
                 const std::uint8_t* vram = bus->vram_ptr();
                 page.scene.assign(vram + g_z_current_page * 0xA000,
                                   vram + g_z_current_page * 0xA000 + 240 * 160);
-                page.scene_valid = page.scale == g_z_scale;
+                // Valid even if the player just changed scale: the
+                // layer still maps correctly (host scale vs frame
+                // scale is a ratio in the compositor), and rejecting
+                // it would flash one native-resolution frame.
+                page.scene_valid = page.scale > 0 && !page.colors.empty();
                 if (g_z_debug && g_z_renders % 600 == 1) {
                     std::uint64_t nz = 0;
                     for (std::uint8_t b : page.scene) nz += b != 0;
@@ -645,14 +742,242 @@ ZHookRegistrar g_z_hook_registrar;
 
 int z_host_bitmap_provider(int page, gba::HostBitmapLayer* out) {
     if (g_z_scale <= 0 || page < 0 || page > 1 || !out) return 0;
+    // Race only, by IO/OAM signature: menus also run the V3D engine
+    // (stage map, mode sign) and the host layer must never replace
+    // menu bitmap pixels.
+    if (!race_scene_active()) return 0;
     // Race only: V3D raster every ~3 PPU frames; menus/pause/results stop
     // it and fall back to the guest bitmap within a few frames.
     if (!g_z_raster_seen || g_frame - g_z_last_raster_frame > 9) return 0;
-    const ZPage& p = g_z_pages[page];
-    if (!p.scene_valid || p.scale != g_z_scale || p.colors.empty()) return 0;
+    ZPage& p = g_z_pages[page];
+    if (!p.scene_valid || p.scale <= 0 || p.colors.empty()) return 0;
+    // Overlay preservation by index equality alone loses billboard
+    // pixels whose palette index happens to equal the scene pixel
+    // behind them: a tree base/trunk over same-index terrain is
+    // replaced by the HD terrain, so the tree sinks behind the
+    // scenery or appears to float when only its base is eaten. The
+    // live bitmap is final for the displayed page, so derive the
+    // overlay footprint from it: pixels that differ from the scene
+    // snapshot, dilated by 2 native pixels and with short row/column
+    // gaps filled (sprite interiors), are protected -- their adjusted
+    // scene index is forced to differ from the live index, which is
+    // the compositor's "guest pixel stands" signal. Terrain away
+    // from overlays is untouched and keeps full HD detail; the only
+    // cost is a <=2px guest-resolution halo around overlays.
+    if (p.scene_adj_frame != g_frame ||
+        p.scene_adj.size() != p.scene.size()) {
+        auto* bus = gbarecomp::active_bus();
+        if (!bus) return 0;
+        const std::uint8_t* live = bus->vram_ptr() + page * 0xA000;
+        constexpr int W = 240, H = 160;
+        const int R = g_z_protect_mode == 3 ? 1 : g_z_protect_dilate;
+        const int GAP = g_z_protect_mode == 3 ? 0 : g_z_protect_gap;
+        std::vector<std::uint8_t> protect(W * H, 0);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                if (live[y * W + x] != p.scene[y * W + x])
+                    protect[y * W + x] = 1;
+        // Scene billboards (trees, spectators, signs) are drawn by the
+        // guest BEFORE the particles snapshot, so they are already in
+        // the scene index and index equality cannot preserve them: the
+        // HD terrain behind them replaced them whole (spectators
+        // vanished at 2x; trees sank behind the scenery or floated
+        // when only their base was eaten). A scene pixel whose colour
+        // the host terrain does not explain -- centre subpixel colour
+        // far from the guest scene colour -- is such a billboard (or
+        // a high-frequency texture texel, where guest resolution is
+        // the honest choice anyway): protect it. Measured on a race
+        // frame: threshold 11/93 (5-bit Manhattan) protects ~11% of
+        // host-covered pixels and restores the billboards, while the
+        // terrain keeps HD detail elsewhere.
+        if (g_z_protect_mode > 0) {
+            const std::uint8_t* pal = bus->pal_ptr();
+            const int hs = p.scale;
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x) {
+                    const std::size_t at =
+                        std::size_t(y * hs + hs / 2) * (W * hs) +
+                        (x * hs + hs / 2);
+                    if (!p.mask[at]) continue;
+                    const std::uint8_t idx = p.scene[y * W + x];
+                    if (!idx) continue;
+                    const std::uint16_t guest = std::uint16_t(
+                        pal[idx * 2] | (pal[idx * 2 + 1] << 8));
+                    auto colour_dist = [&](std::uint16_t host) {
+                        return std::abs(int(guest & 31) - int(host & 31)) +
+                               std::abs(int((guest >> 5) & 31) -
+                                        int((host >> 5) & 31)) +
+                               std::abs(int((guest >> 10) & 31) -
+                                        int((host >> 10) & 31));
+                    };
+                    int dist = colour_dist(p.colors[at]);
+                    if (g_z_protect_mode >= 2) {
+                        // Terrain texture is high-frequency: the guest
+                        // centre colour may differ from the host centre
+                        // subpixel yet appear elsewhere in the same host
+                        // block. Only protect when NO host subpixel in
+                        // the block explains the guest colour (billboard
+                        // drawn over terrain), otherwise HD terrain --
+                        // mountains, track edges, signs' surroundings --
+                        // is needlessly kept at guest resolution and
+                        // looks blurry next to the sharp road.
+                        for (int sy = 0; sy < hs && dist > g_z_protect_thresh; ++sy)
+                            for (int sx = 0; sx < hs; ++sx) {
+                                const std::size_t hat =
+                                    std::size_t(y * hs + sy) * (W * hs) +
+                                    (x * hs + sx);
+                                if (p.mask[hat])
+                                    dist = std::min(dist,
+                                                    colour_dist(p.colors[hat]));
+                            }
+                    }
+                    if (dist > g_z_protect_thresh) protect[y * W + x] = 1;
+                }
+        }
+        if (g_z_protect_mode == 3) {
+            // Component filter: billboard seeds form compact blobs
+            // (trees, spectators, signs); terrain false positives
+            // form huge/thin components along texture and silhouettes
+            // (the pixelated "orillas" Ivan saw). Keep sprite-like
+            // components only, fill their interior holes, and do not
+            // gap-fill/dilate the whole frame. Live!=scene overlay
+            // pixels (car, particles) are always kept.
+            std::vector<std::uint8_t> seeds(W * H, 0), kept(W * H, 0);
+            for (int i = 0; i < W * H; ++i)
+                if (protect[i] && live[i] == p.scene[i]) seeds[i] = 1;
+                else if (protect[i]) kept[i] = 1;
+            std::vector<std::uint8_t> seen(W * H, 0);
+            std::vector<int> stack, comp;
+            for (int start = 0; start < W * H; ++start) {
+                if (!seeds[start] || seen[start]) continue;
+                comp.clear(); stack.clear(); stack.push_back(start);
+                seen[start] = 1;
+                int minx = W, maxx = 0, miny = H, maxy = 0;
+                while (!stack.empty()) {
+                    const int at = stack.back(); stack.pop_back();
+                    comp.push_back(at);
+                    const int x = at % W, y = at / W;
+                    minx = std::min(minx, x); maxx = std::max(maxx, x);
+                    miny = std::min(miny, y); maxy = std::max(maxy, y);
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            const int nx = x + dx, ny = y + dy;
+                            if (nx < 0 || nx >= W || ny < 0 || ny >= H)
+                                continue;
+                            const int nat = ny * W + nx;
+                            if (seeds[nat] && !seen[nat]) {
+                                seen[nat] = 1; stack.push_back(nat);
+                            }
+                        }
+                }
+                const int bw = maxx - minx + 1, bh = maxy - miny + 1;
+                const int area = int(comp.size());
+                // Sprite-like: bounded size, not a frame-spanning
+                // silhouette/texture component. Near billboards can
+                // be tall, so height allowance is generous; width
+                // and area are the terrain discriminators.
+                if (area < 6 || bw > 96 || bh > 130 || area > 3200)
+                    continue;
+                for (int at : comp) kept[at] = 1;
+                // Fill interior holes of this component (sprite
+                // interiors whose colour matches the terrain):
+                // flood the bbox background from its border through
+                // non-seed pixels; unreached pixels are interior.
+                const int x0 = std::max(0, minx - 1), x1 = std::min(W - 1, maxx + 1);
+                const int y0 = std::max(0, miny - 1), y1 = std::min(H - 1, maxy + 1);
+                std::vector<std::uint8_t> bg(W * H, 0);
+                std::vector<int> q;
+                for (int x = x0; x <= x1; ++x)
+                    for (int y : {y0, y1})
+                        if (!seeds[y * W + x] && !bg[y * W + x]) {
+                            bg[y * W + x] = 1; q.push_back(y * W + x);
+                        }
+                for (int y = y0; y <= y1; ++y)
+                    for (int x : {x0, x1})
+                        if (!seeds[y * W + x] && !bg[y * W + x]) {
+                            bg[y * W + x] = 1; q.push_back(y * W + x);
+                        }
+                while (!q.empty()) {
+                    const int at = q.back(); q.pop_back();
+                    const int x = at % W, y = at / W;
+                    const int nb[4] = {at - 1, at + 1, at - W, at + W};
+                    const bool ok[4] = {x > x0, x < x1, y > y0, y < y1};
+                    for (int k = 0; k < 4; ++k)
+                        if (ok[k] && !seeds[nb[k]] && !bg[nb[k]]) {
+                            bg[nb[k]] = 1; q.push_back(nb[k]);
+                        }
+                }
+                for (int y = y0; y <= y1; ++y)
+                    for (int x = x0; x <= x1; ++x)
+                        if (!bg[y * W + x]) kept[y * W + x] = 1;
+                // Local short-gap fill inside this component's bbox
+                // only (sprite interiors), never across terrain.
+                const std::vector<std::uint8_t> local = kept;
+                for (int y = y0; y <= y1; ++y) {
+                    int last = -100;
+                    for (int x = x0; x <= x1; ++x)
+                        if (local[y * W + x]) {
+                            if (x - last <= 12)
+                                for (int i = last; i < x; ++i)
+                                    kept[y * W + i] = 1;
+                            last = x;
+                        }
+                }
+                for (int x = x0; x <= x1; ++x) {
+                    int last = -100;
+                    for (int y = y0; y <= y1; ++y)
+                        if (local[y * W + x]) {
+                            if (y - last <= 12)
+                                for (int i = last; i < y; ++i)
+                                    kept[i * W + x] = 1;
+                            last = y;
+                        }
+                }
+            }
+            protect = kept;
+        }
+        // Fill short gaps between overlay pixels (sprite interiors
+        // whose index coincides with the scene). Read from the
+        // original mask only: filling from the mutated mask cascades
+        // row fills into column fills and protects whole rectangles
+        // of terrain, losing HD detail far from any sprite.
+        const std::vector<std::uint8_t> protect_orig = protect;
+        for (int y = 0; y < H; ++y) {
+            int last = -100;
+            for (int x = 0; x < W; ++x) if (protect_orig[y * W + x]) {
+                if (x - last <= GAP)
+                    for (int i = last; i < x; ++i) protect[y * W + i] = 1;
+                last = x;
+            }
+        }
+        for (int x = 0; x < W; ++x) {
+            int last = -100;
+            for (int y = 0; y < H; ++y) if (protect_orig[y * W + x]) {
+                if (y - last <= GAP)
+                    for (int i = last; i < y; ++i) protect[i * W + x] = 1;
+                last = y;
+            }
+        }
+        // Dilate so sprite bases/edges eaten by index coincidence
+        // (and the HD silhouette overshoot) stay guest-authored.
+        std::vector<std::uint8_t> dilated = protect;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) if (protect[y * W + x])
+                for (int dy = -R; dy <= R; ++dy)
+                    for (int dx = -R; dx <= R; ++dx) {
+                        const int nx = x + dx, ny = y + dy;
+                        if (nx >= 0 && nx < W && ny >= 0 && ny < H)
+                            dilated[ny * W + nx] = 1;
+                    }
+        p.scene_adj = p.scene;
+        for (int i = 0; i < W * H; ++i)
+            if (dilated[i] && live[i] == p.scene_adj[i])
+                p.scene_adj[i] = std::uint8_t(live[i] ^ 0xFFu);
+        p.scene_adj_frame = g_frame;
+    }
     out->colors = p.colors.data();
     out->mask = p.mask.data();
-    out->scene_index = p.scene.data();
+    out->scene_index = p.scene_adj.data();
     out->scale = p.scale;
     return 1;
 }
@@ -665,7 +990,9 @@ void apply_z_hooks() {
 
 int z_presentation_scale_floor() { return g_z_scale >= 2 ? g_z_scale : 1; }
 
-// --- config.ini persistence: [VRally3] zres_scale = 0|1|2|4|8 -------------
+bool z_scale_valid(int value) { return value >= 0 && value <= 8; }
+
+// --- config.ini persistence: [VRally3] zres_scale = 0..8 ------------------
 int load_z_config() {
     if (g_config_path.empty()) return 0;
     std::ifstream input(g_config_path);
@@ -684,9 +1011,7 @@ int load_z_config() {
         const auto key_end = line.find_last_not_of(" \t", eq - 1);
         if (line.substr(start, key_end - start + 1) != "zres_scale") continue;
         const int value = std::atoi(line.c_str() + eq + 1);
-        return (value == 1 || value == 2 || value == 4 || value == 8)
-                   ? value
-                   : 0;
+        return z_scale_valid(value) ? value : 0;
     }
     return 0;
 }
@@ -739,8 +1064,7 @@ int z_ui_get(const char* key, int* value_out) {
 
 int z_ui_set(const char* key, int value) {
     if (!key || std::strcmp(key, kZUiKey) != 0) return 0;
-    if (value != 0 && value != 1 && value != 2 && value != 4 && value != 8)
-        value = 0;
+    if (!z_scale_valid(value)) value = 0;
     save_z_config(value);
     if (!g_z_env_forced) {
         g_z_scale = value;
@@ -784,6 +1108,15 @@ void configure_game(gbarecomp::RunOptions& opts, bool mobile) {
     // capped at 8x (experimental), default 1x.
     opts.presentation_supersampling_only = true;
     opts.max_resolution_scale = 8;
+    // Sharp presentation by default: the GBA launcher profile defaults
+    // to linear filtering, which blurs the 240x160 bitmap (and the HD
+    // z-buffer layer) at any non-integer window scale -- raising the
+    // resolution then looks softer, not sharper. Sharp-bilinear keeps
+    // authored pixels crisp at 1x and presents HD scales with nearest
+    // sampling. Exposed in the launcher so players can still pick
+    // Linear/Nearest; existing config.ini values are respected.
+    opts.launcher_expose_sharp_filter = true;
+    opts.launcher_default_sharp_filter = true;
     opts.launcher_expose_adaptive_view = false;
     // Fix9 anamorphic widescreen: per-frame hook installs the guest
     // overrides, per-present request crops only while the V3D race scene
@@ -827,19 +1160,50 @@ int prepare_game_arguments(std::vector<std::string>& args,
     if (g_wide_enabled)
         std::fprintf(stderr, "[vrally3] widescreen 16:9 on%s\n",
                      g_wide_env_forced ? " (VRALLY_WIDE)" : " (config.ini)");
-    // Fix11 z-buffer resolution: config.ini, VRALLY_ZRES=0|1|2|4|8 forces
+    // Fix11 z-buffer resolution: config.ini, VRALLY_ZRES=0..8 forces
     // the session (host tests), VRALLY_Z_DEBUG=1 logs capture/render stats.
     g_z_scale = load_z_config();
     if (const char* env = std::getenv("VRALLY_ZRES")) {
         const int value = std::atoi(env);
-        if (value == 0 || value == 1 || value == 2 || value == 4 ||
-            value == 8) {
+        if (z_scale_valid(value)) {
             g_z_env_forced = true;
             g_z_scale = value;
         }
     }
     if (const char* env = std::getenv("VRALLY_Z_DEBUG"))
         g_z_debug = env[0] == '1';
+    if (const char* env = std::getenv("VRALLY_Z_PROTECT")) {
+        const int value = std::atoi(env);
+        if (value >= 0 && value <= 3) g_z_protect_mode = value;
+    }
+    // Diagnostic tuning for the billboard-protection mask.
+    if (const char* env = std::getenv("VRALLY_Z_DILATE"))
+        g_z_protect_dilate = std::max(0, std::min(4, std::atoi(env)));
+    if (const char* env = std::getenv("VRALLY_Z_GAP"))
+        g_z_protect_gap = std::max(0, std::min(24, std::atoi(env)));
+    if (const char* env = std::getenv("VRALLY_Z_THRESH"))
+        g_z_protect_thresh = std::max(0, std::min(60, std::atoi(env)));
+    // Diagnostic line (v3.11): the desktop native-gpu backend ignores
+    // the host z-buffer layer entirely (native draw jobs bypass
+    // g_host_bitmap_provider in gba_ppu.cpp) while the CPU rasterizer
+    // still runs -- pixelated AND slow. Desktop builds therefore use
+    // the legacy scanline backend, like Android and v1.0.1. This line
+    // lets a log prove which backend/profile a build really has.
+    std::fprintf(stderr,
+                 "[vrally3] build profile=%s backend=%s zres=%d wide=%d\n",
+#ifdef GBARECOMP_BUILD_PROFILE
+                 GBARECOMP_BUILD_PROFILE,
+#else
+                 "?",
+#endif
+#ifdef GBARECOMP_ANDROID_LEGACY_RENDERER
+                 "legacy-scanline (host HD layer composes)",
+#elif defined(GBARECOMP_NATIVE_DRAW_JOBS)
+                 "native-gpu (host HD layer IGNORED)",
+#else
+                 "scanline",
+#endif
+                 g_z_scale, g_wide_enabled ? 1 : 0);
     if (g_z_scale > 0)
         std::fprintf(stderr, "[vrally3] z-buffer resolution %dx%s\n",
                      g_z_scale,

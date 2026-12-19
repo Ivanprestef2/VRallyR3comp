@@ -452,8 +452,25 @@ index 05df35d..7a1aec4 100644
      unsigned written_lines_ = 0;
      uint64_t frames_ = 0, affine_lines_ = 0, samples_ = 0;
      uint64_t canonical_shared_lines_ = 0;
+diff --git a/src/gba/gba_native_cpu.cpp b/src/gba/gba_native_cpu.cpp
+index d47b3a1..69926a7 100644
+--- a/src/gba/gba_native_cpu.cpp
++++ b/src/gba/gba_native_cpu.cpp
+@@ -179,6 +179,12 @@ std::vector<std::uint8_t> render_ui_snapshot(const Frame& frame, unsigned scale
+                     // Semi-transparent OBJ (candidate.semi) forces alpha even
+                     // when the window disables effects. Visibility is separate.
+                     candidate.target1 = candidate.target1 && (control & 32);
++                    if (placement.authored_y) {
++                        // Presentation HUD (see gba_ppu.cpp): front+opaque.
++                        candidate.key = int(object);
++                        candidate.semi = false;
++                        candidate.target1 = false;
++                    }
+                     native_insert_pixel(top, second, candidate);
+                 }
+                 if (!policy.margin_objects.empty() && policy.margin_objects[x].valid) {
 diff --git a/src/gba/gba_ppu.cpp b/src/gba/gba_ppu.cpp
-index 21c210b..741343e 100644
+index 21c210b..26c7333 100644
 --- a/src/gba/gba_ppu.cpp
 +++ b/src/gba/gba_ppu.cpp
 @@ -76,7 +76,11 @@ extern "C" int (*g_ws_obj_window_x_provider)(int, int, int*) = nullptr;
@@ -530,20 +547,64 @@ index 21c210b..741343e 100644
              }
              submit(x, color,
                     static_cast<int>(bg_priority * 256 + 128 + layer),
-@@ -1363,6 +1404,12 @@ void render_scanline_impl(uint8_t* rgb,
+@@ -1363,6 +1404,15 @@ void render_scanline_impl(uint8_t* rgb,
          int sx = static_cast<int>(attr1 & 0x1FFu);
          if (sy >= 160) sy -= 256;
          if (sx & 0x100) sx -= 0x200;
++        bool authored_y = false;
 +        if (g_ws_obj_attr_y_provider_native && g_ws_obj_attr_y_provider) {
 +            int authored_sy = sy;
 +            if (g_ws_obj_attr_y_provider(idx, attr0, attr1, attr2,
-+                                         &authored_sy))
++                                         &authored_sy)) {
 +                sy = authored_sy;
++                authored_y = true;
++            }
 +        }
          bool color256 = (attr0 & 0x2000u) != 0;
          uint32_t tile_num = attr2 & 0x3FFu;
          if (bg_mode >= 3 && tile_num < 512u) return;
-@@ -2292,13 +2339,15 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
+@@ -1378,7 +1428,11 @@ void render_scanline_impl(uint8_t* rgb,
+         // priority p+1 (this is what lets the player walk BEHIND roof/tree
+         // tops). The stride MUST exceed 128 so OBJ idx (0..127) can't bleed
+         // into the next priority's BG band.
+-        int key = priority * 256 + idx;
++        // Provider-relocated sprites are presentation HUD: they were
++        // authored against a different backdrop (e.g. sky), so at their
++        // new rows the guest priority/semi-transparent blend would hide
++        // them behind the bitmap layer. Draw them front + opaque.
++        int key = authored_y ? idx : priority * 256 + idx;
+         bool obj_target2 = (second_targets & (1u << 4)) != 0;
+         auto emit_obj = [&](int tex_x, int tex_y, int screen_x) {
+             if (screen_x < 0 || screen_x >= static_cast<int>(kScreenWidth)) return;
+@@ -1415,8 +1469,10 @@ void render_scanline_impl(uint8_t* rgb,
+             // OBJ is an ordinary BLDCNT 1st target inside an effect window.
+             // Semi-transparent OBJ also forces alpha independently of the
+             // window color-effect flag. OBJ visibility was checked above.
+-            const bool t1 = blend_enabled(ux) && (first_targets & (1u << 4)) != 0;
+-            submit(ux, color, key, 4, t1, obj_target2, obj_mode == 1);
++            const bool t1 = !authored_y && blend_enabled(ux) &&
++                            (first_targets & (1u << 4)) != 0;
++            submit(ux, color, key, 4, t1, obj_target2,
++                   !authored_y && obj_mode == 1);
+         };
+         if (rot_scale) {
+             int bw = disable_or_double ? sw * 2 : sw;
+@@ -1511,6 +1567,14 @@ void render_scanline_impl(uint8_t* rgb,
+             if (shape >= 3 || (bg_mode >= 3 && (a2 & 0x3ff) < 512)) continue;
+             int sy = a0 & 255;
+             if (sy >= 160) sy -= 256;
++            // Provider-relocated HUD must be job-filtered at its
++            // authored Y, not the guest Y, or its rows never render.
++            if (g_ws_obj_attr_y_provider_native && g_ws_obj_attr_y_provider) {
++                int authored_sy = sy;
++                if (g_ws_obj_attr_y_provider(int(index), a0, a1, a2,
++                                             &authored_sy))
++                    sy = authored_sy;
++            }
+             const int height = kSpriteWH[shape][size][1] *
+                 ((affine && (a0 & 0x200)) ? 2 : 1);
+             if (int(y) < sy || int(y) >= sy + height) continue;
+@@ -2292,13 +2356,15 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
                       static_cast<int32_t>(-static_cast<int>(ox)) * pa;
          int32_t yt = refy + static_cast<int32_t>(y) * pd +
                       static_cast<int32_t>(-static_cast<int>(ox)) * pc;
@@ -561,7 +622,7 @@ index 21c210b..741343e 100644
              if (tex_x < 0 || tex_x >= bmp_w || tex_y < 0 || tex_y >= bmp_h)
                  continue;
              const uint32_t off = frame_base +
-@@ -2306,16 +2355,43 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
+@@ -2306,16 +2372,56 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
                   static_cast<uint32_t>(tex_x)) * bpp;
              if (off + bpp > 96u * 1024u) continue;
              uint16_t color;
@@ -577,8 +638,21 @@ index 21c210b..741343e 100644
 +                // this column (per-subpixel mask in HD, centre sample here).
 +                host_column = host.colors &&
 +                    pal_idx == host.scene_index[tex_y * 240 + tex_x];
-+                if (host_column && hd && out_w == kVanW)
++                if (host_column && hd && out_w == kVanW) {
 +                    hd->mark_host_column(x, key, static_cast<uint8_t>(layer));
++                    // Guest fallback just behind the host subpixels: where
++                    // the host mask has holes (uncaptured polygon, texture
++                    // hole, silhouette edge) HD must show the guest pixel,
++                    // not backdrop/sky. At 1x the centre sample already
++                    // fell back; in HD the guest candidate was diverted to
++                    // the native row only, so vegetation vanished at scale.
++                    if (pal_idx != 0)
++                        hd->submit(x, load_u16_le(&pal[pal_idx * 2]), key + 1,
++                                   static_cast<uint8_t>(layer),
++                                   blend_enabled(x) &&
++                                       ((first_targets & (1u << layer)) != 0),
++                                   (second_targets & (1u << layer)) != 0);
++                }
 +                if (!host_bitmap_native_sample(host, tex_x, tex_y, pal_idx,
 +                                               &color)) {
 +                    if (pal_idx == 0) continue;
@@ -610,7 +684,29 @@ index 21c210b..741343e 100644
                     blend_enabled(x) && ((first_targets & (1u << layer)) != 0),
                     (second_targets & (1u << layer)) != 0);
          }
-@@ -2848,7 +2924,7 @@ GbaNativeDrawFrame::RowPolicy capture_native_policy(
+@@ -2476,7 +2582,7 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
+             // priority p+1 (this is what lets the player walk BEHIND roof/tree
+             // tops). The stride MUST exceed 128 so OBJ idx (0..127) can't bleed
+             // into the next priority's BG band.
+-            int key = priority * 256 + idx;
++            int key = authored_y ? idx : priority * 256 + idx;
+             bool obj_target2 = (second_targets & (1u << 4)) != 0;
+             const bool repeat_native_x = g_ws_obj_x_period_provider &&
+                 g_ws_obj_x_period_provider(idx, attr0, attr1, attr2) ==
+@@ -2526,8 +2632,10 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
+                 uint32_t ux = static_cast<uint32_t>(screen_x);
+                 // Ordinary BLDCNT 1st target inside an effect window; mode 1
+                 // also forces alpha regardless of the window effect flag.
+-                const bool t1 = blend_enabled(ux) && (first_targets & (1u << 4)) != 0;
+-                submit(ux, color, key, 4, t1, obj_target2, obj_mode == 1);
++                const bool t1 = !authored_y && blend_enabled(ux) &&
++                                (first_targets & (1u << 4)) != 0;
++                submit(ux, color, key, 4, t1, obj_target2,
++                       !authored_y && obj_mode == 1);
+             };
+             auto emit_obj = [&](int tex_x, int tex_y, int screen_x) {
+                 if (!repeat_native_x) {
+@@ -2848,7 +2956,7 @@ GbaNativeDrawFrame::RowPolicy capture_native_policy(
          auto& object=row.objects[index];object.captured=true;
          const int raw_x=a1&511;int sx=(raw_x&256)?raw_x-512:raw_x,sy=a0&255;
          if(sy>=160)sy-=256;
@@ -619,7 +715,7 @@ index 21c210b..741343e 100644
          if(!native_row && !object.authored_y){object.enabled=false;continue;}
          if(wide) {
              int mapped=raw_x;
-@@ -3278,11 +3354,19 @@ void GbaPpu::render_scanline(uint32_t y,
+@@ -3278,11 +3386,19 @@ void GbaPpu::render_scanline(uint32_t y,
      // The enhanced surface consumes only published raster inputs. Its tile
      // stack and history never replace native pixels or advance device time.
      GbaHighResolutionFrame* hd = high_resolution_.get();
@@ -640,7 +736,7 @@ index 21c210b..741343e 100644
      if (!view_expanded()) {
          // Canonical and enhanced pixels can share preparation when the latter
          // has no presentation-only coordinate/content policy. Their outputs
-@@ -3298,6 +3382,20 @@ void GbaPpu::render_scanline(uint32_t y,
+@@ -3298,6 +3414,20 @@ void GbaPpu::render_scanline(uint32_t y,
                  affine_io.data(),vram,oam,pal,render_width(),0,0,hd,&native_equivalent);
              if (native_equivalent && hd->try_render_native_line(work_fb_.data()+y*kScreenWidth*3,dispcnt)) return;
          }
@@ -741,7 +837,7 @@ index 94c0a87..a80d46f 100644
      bool changed=true;
      while (changed) {
 diff --git a/src/runtime/host_window.cpp b/src/runtime/host_window.cpp
-index 55be916..92ea80a 100644
+index 55be916..4baa6ff 100644
 --- a/src/runtime/host_window.cpp
 +++ b/src/runtime/host_window.cpp
 @@ -103,6 +103,8 @@ Java_org_gbarecomp_GbaNative_setDisplayDpi(JNIEnv*, jclass, jfloat xdpi, jfloat
@@ -789,7 +885,15 @@ index 55be916..92ea80a 100644
      bool insets_from_env = false;    // GBARECOMP_SAFE_INSETS overrides platform
      // Mobile lifecycle / haptics.
      bool backgrounded = false;
-@@ -661,6 +678,7 @@ struct PadLayout {
+@@ -536,6 +553,7 @@ struct Backend {
+     std::vector<int16_t> volume_buf;    // scratch for gain != 100
+     // FPS readout (DisplayPerf hotkey): presents/sec in the title bar and on screen.
+     bool         fps_readout = false;
++    int          frame_rate_cap = 60;  // presentation cap, see HostWindow
+     double       fps_value = 0.0;   // last readout, also drawn on screen
+     std::string  title;                 // base window title (readout restores it)
+     Uint32       fps_window_start = 0;
+@@ -661,6 +679,7 @@ struct PadLayout {
      PadRect l, r, select, start;
      PadRect toggle;
      PadRect menu;
@@ -797,7 +901,7 @@ index 55be916..92ea80a 100644
  };
  
  PadLayout compute_pad_layout(const Backend* b) {
-@@ -694,6 +712,7 @@ PadLayout compute_pad_layout(const Backend* b) {
+@@ -694,6 +713,7 @@ PadLayout compute_pad_layout(const Backend* b) {
          s = std::clamp(avail_w / need_w, 0.65f, 1.0f);
          if (band_avail >= kBandNeed * 0.65f) s = std::min(s, band_avail / kBandNeed);
      }
@@ -805,7 +909,7 @@ index 55be916..92ea80a 100644
      const float margin = kMargin * s * mm;
      const float arm = kArm * s * mm;
      const float button_r = kButtonR * s * mm;
-@@ -759,6 +778,33 @@ PadLayout compute_pad_layout(const Backend* b) {
+@@ -759,6 +779,33 @@ PadLayout compute_pad_layout(const Backend* b) {
      // control stays between the shoulders, inside the same safe-area bounds.
      p.menu = {(left + right) * 0.5f - 7.5f * mm, top + margin,
                15.0f * mm, shoulder_h};
@@ -839,7 +943,7 @@ index 55be916..92ea80a 100644
      return p;
  }
  
-@@ -867,8 +913,16 @@ public:
+@@ -867,8 +914,16 @@ public:
              *dy = y;
              return;
          }
@@ -857,7 +961,7 @@ index 55be916..92ea80a 100644
      }
  
  protected:
-@@ -1071,10 +1125,12 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
+@@ -1071,10 +1126,12 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
      const float mm = b->px_per_mm;
      // Every control: a dark translucent backing (legible over any scenery),
      // a bright outline, and a solid gold fill while pressed.
@@ -874,7 +978,7 @@ index 55be916..92ea80a 100644
      const float line = std::max(2.0f, 0.45f * mm);
      auto on = [held](int bit) { return (held & (1u << bit)) != 0; };
  
-@@ -1099,8 +1155,8 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
+@@ -1099,8 +1156,8 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
          if (ov.text_supported())
              ov.text(c.x, c.y - 2.6f * mm, 5.2f * mm, label, text, OverlayAlign::Center, S);
      };
@@ -885,7 +989,7 @@ index 55be916..92ea80a 100644
  
      auto pill = [&](const PadRect& r, int bit, const char* text, float radius) {
          ov.fill_rect(r.x, r.y, r.w, r.h, radius, on(bit) ? pressed : backing, S);
-@@ -1115,6 +1171,25 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
+@@ -1115,6 +1172,25 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
      pill(p.r, 8, "R", 2.0f * mm);
      pill(p.select, 2, "SELECT", p.select.h * 0.5f);
      pill(p.start, 3, "START", p.start.h * 0.5f);
@@ -911,7 +1015,7 @@ index 55be916..92ea80a 100644
  }
  void draw_pad_toggle(Backend* b, HostOverlay& ov) {
      if (!pad_toggle_available(b)) return;
-@@ -1211,6 +1286,17 @@ void save_touch_config(const Backend* b) {
+@@ -1211,12 +1287,77 @@ void save_touch_config(const Backend* b) {
          f << "toggle_x = " << b->toggle_fx << "\n";
          f << "toggle_y = " << b->toggle_fy << "\n";
      }
@@ -929,7 +1033,67 @@ index 55be916..92ea80a 100644
      if (b->audio_enhanced_saved) {
          f << "\n[Audio]\n";
          f << "enhanced = " << (b->audio_enhanced ? 1 : 0) << "\n";
-@@ -1459,9 +1545,13 @@ void draw_host_chrome(Backend* b, HostOverlay& ov, bool menu_open) {
+     }
+ }
+ 
++namespace {
++// Presentation frame-rate caps offered in Display. 60 is the historical
++// behaviour (one present per guest frame).
++bool frame_rate_cap_valid(int cap) {
++    return cap == 30 || cap == 45 || cap == 60 || cap == 75 ||
++           cap == 90 || cap == 120 || cap == 144;
++}
++
++// Persist [Display] frame_rate_cap in config.ini, preserving every other
++// section/key (the launcher rewrites [Launcher] wholesale, so the cap
++// must not live there).
++void save_frame_rate_cap(const Backend* b) {
++    if (b->launcher_config_path.empty()) return;
++    std::vector<std::string> lines;
++    {
++        std::ifstream input(b->launcher_config_path);
++        std::string line;
++        bool in_section = false;
++        while (std::getline(input, line)) {
++            if (!line.empty() && line.back() == '\r') line.pop_back();
++            const auto start = line.find_first_not_of(" \t");
++            if (start != std::string::npos && line[start] == '[')
++                in_section = line.compare(start, 9, "[Display]") == 0;
++            if (in_section && start != std::string::npos &&
++                line[start] != '[') {
++                const auto eq = line.find('=', start);
++                if (eq != std::string::npos) {
++                    const auto end = line.find_last_not_of(" \t", eq - 1);
++                    if (line.substr(start, end - start + 1) ==
++                        "frame_rate_cap")
++                        continue;  // rewritten below
++                }
++            }
++            lines.push_back(line);
++        }
++    }
++    std::ofstream output(b->launcher_config_path, std::ios::trunc);
++    if (!output) return;
++    bool inserted = false;
++    for (const auto& kept : lines) {
++        output << kept << '\n';
++        const auto start = kept.find_first_not_of(" \t");
++        if (!inserted && start != std::string::npos &&
++            kept.compare(start, 9, "[Display]") == 0) {
++            output << "frame_rate_cap = " << b->frame_rate_cap << '\n';
++            inserted = true;
++        }
++    }
++    if (!inserted)
++        output << "\n[Display]\nframe_rate_cap = " << b->frame_rate_cap
++               << '\n';
++}
++}  // namespace
++
+ // GBA KEYINPUT bit order: 0=A 1=B 2=Sel 3=Sta 4=Right 5=Left 6=Up 7=Down 8=R 9=L.
+ // Defaults MATCH recomp-ui's generic keybinds defaults (keybinds.c) so the
+ // launcher's rebind page and the game agree even before keybinds.ini exists:
+@@ -1459,9 +1600,13 @@ void draw_host_chrome(Backend* b, HostOverlay& ov, bool menu_open) {
      if (menu_open) return;
      draw_fps(b, ov);
      if (b->host_overlay) b->host_overlay(&ov);
@@ -944,7 +1108,7 @@ index 55be916..92ea80a 100644
      draw_engine_long_press(b, ov);
  }
  
-@@ -1498,6 +1588,24 @@ void render_host_layers(Backend* b) {
+@@ -1498,6 +1643,24 @@ void render_host_layers(Backend* b) {
          ImGui::SetCurrentContext(b->runtime_imgui_context);
          ImGui_ImplSDLRenderer2_NewFrame();
          ImGui_ImplSDL2_NewFrame();
@@ -969,7 +1133,7 @@ index 55be916..92ea80a 100644
          ImGui::NewFrame();
          ImGuiOverlay ov(b, ImGui::GetBackgroundDrawList(), now);
          draw_host_chrome(b, ov, menu_open);
-@@ -1533,6 +1641,11 @@ void render_host_layers(Backend* b) {
+@@ -1533,6 +1696,11 @@ void render_host_layers(Backend* b) {
  PresentationLayout current_presentation_layout(Backend* b, int* out_w, int* out_h) {
      int drawable_w = 0;
      int drawable_h = 0;
@@ -981,7 +1145,7 @@ index 55be916..92ea80a 100644
  #if defined(__ANDROID__)
      if (SDL_GetRendererOutputSize(b->renderer, &drawable_w, &drawable_h) != 0 ||
          drawable_w <= 0 || drawable_h <= 0) {
-@@ -1543,55 +1656,45 @@ PresentationLayout current_presentation_layout(Backend* b, int* out_w, int* out_
+@@ -1543,55 +1711,45 @@ PresentationLayout current_presentation_layout(Backend* b, int* out_w, int* out_
      // for input mapping; reserving fixed side rails shrinks pad-only games
      // even when the player uses a controller or hides the pad.
      PresentationLayout layout = compute_adaptive_presentation_layout(
@@ -1066,7 +1230,7 @@ index 55be916..92ea80a 100644
  #endif
      if (explicit_destination && b->anchor_top && drawable_h > drawable_w &&
          layout.height > 0 && layout.height < drawable_h) {
-@@ -1609,6 +1712,7 @@ void publish_touch_presentation(Backend* b) {
+@@ -1609,6 +1767,7 @@ void publish_touch_presentation(Backend* b) {
      p.layout = b->last_layout;
      p.view_width = b->base_w;
      p.view_height = b->base_h;
@@ -1074,7 +1238,7 @@ index 55be916..92ea80a 100644
      p.extra_left = b->margin_left;
      p.extra_right = b->margin_right;
      p.extra_top = b->margin_top;
-@@ -1935,10 +2039,19 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
+@@ -1935,10 +2094,19 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
          if (cw > 0 && ch > 0) { win_w = cw; win_h = ch; }
      }
      const bool hidden_window = capturing || (hidden_env && *hidden_env && *hidden_env != '0');
@@ -1094,7 +1258,7 @@ index 55be916..92ea80a 100644
  #if defined(__ANDROID__)
      // SDLActivity maps this hint (plus RESIZABLE) onto the Activity's
      // requested orientation; "any" becomes a full-sensor, live-rotating app.
-@@ -1978,6 +2091,42 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
+@@ -1978,6 +2146,42 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
      }
  #if defined(__ANDROID__)
      b->fullscreen = 1;
@@ -1137,7 +1301,7 @@ index 55be916..92ea80a 100644
  #endif
      {
          // Physical density for touch targets and gesture thresholds.
-@@ -2125,17 +2274,18 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
+@@ -2125,17 +2329,18 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
      SDL_RenderSetLogicalSize(b->renderer, 0, 0);
      SDL_SetRenderDrawColor(b->renderer, 0, 0, 0, 255);
  #else
@@ -1167,7 +1331,7 @@ index 55be916..92ea80a 100644
  #endif
  
  #if defined(GBARECOMP_NATIVE_PRESENTATION)
-@@ -2639,11 +2789,10 @@ bool HostWindow::set_surface_size(int base_w, int base_h) {
+@@ -2639,11 +2844,10 @@ bool HostWindow::set_surface_size(int base_w, int base_h) {
      // A live Display choice can cross between SDL's native logical viewport
      // and the explicit wide destination. Reset both coordinate systems, or
      // Native -> 16:9 draws drawable coordinates through the old 240x160 scale.
@@ -1183,7 +1347,22 @@ index 55be916..92ea80a 100644
  #endif
      if (b->color_lut && !b->color_lut->is_passthrough())
          b->graded_fb.resize(static_cast<std::size_t>(base_w) * base_h * 3u);
-@@ -2892,35 +3041,54 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
+@@ -2728,14 +2932,6 @@ bool HostWindow::readback_native(const std::shared_ptr<const gba::GbaNativeDrawF
+     if(!b->hd_gpu->render_native(*frame,nullptr,1))return false;
+     return b->hd_gpu->readback_native(rgb);
+ }
+-unsigned HostWindow::display_refresh() const {
+-    const auto* b = static_cast<const Backend*>(impl_);
+-    const int index = b && b->window ? SDL_GetWindowDisplayIndex(b->window) : -1;
+-    SDL_DisplayMode mode{};
+-    if (index >= 0 && SDL_GetCurrentDisplayMode(index, &mode) == 0 &&
+-        mode.refresh_rate > 0 && mode.refresh_rate <= 1000) return unsigned(mode.refresh_rate);
+-    return 60;
+-}
+ bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>& frame,
+                                 unsigned camera_mask, const gba::GbaNativeDrawFrame* previous,
+                                 unsigned previous_weight, unsigned motion_scale) {
+@@ -2892,35 +3088,54 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
          const PadLayout p = compute_pad_layout(b);
          std::fprintf(stderr,
                       "host_window: pad insets=%d,%d,%d,%d dpad=%.0f,%.0f r=%.0f "
@@ -1253,7 +1432,7 @@ index 55be916..92ea80a 100644
          int logical_w = 0, logical_h = 0;
          SDL_RenderGetLogicalSize(b->renderer, &logical_w, &logical_h);
          SDL_RenderSetLogicalSize(b->renderer, 0, 0);
-@@ -2928,9 +3096,9 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
+@@ -2928,9 +3143,9 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
          SDL_SetRenderDrawBlendMode(b->renderer, SDL_BLENDMODE_BLEND);
          SDL_SetRenderDrawColor(b->renderer, 0, 0, 0,
              static_cast<Uint8>(b->scanline_strength * 255 / 100));
@@ -1266,7 +1445,28 @@ index 55be916..92ea80a 100644
              const SDL_Rect band{layout.x, top, layout.width, bottom - top};
              SDL_RenderFillRect(b->renderer, &band);
          }
-@@ -3095,6 +3263,10 @@ void HostWindow::set_fullscreen(int mode) {
+@@ -3055,6 +3270,20 @@ void HostWindow::load_input_config(const char* dir,
+         else if(SDL_strcasecmp(key,"player_guid")==0) b->preferred_pad_guid=val;
+ #endif
+     });
++    // config.ini [Display] frame_rate_cap (presentation cap; own section
++    // because the launcher rewrites [Launcher] wholesale).
++    ini_scan_section(config_path.c_str(), "Display",
++                     [b](const char* key, const char* val) {
++        if (SDL_strcasecmp(key, "frame_rate_cap") == 0) {
++            const int cap = std::atoi(val);
++            if (frame_rate_cap_valid(cap)) b->frame_rate_cap = cap;
++        }
++    });
++    // Session override for tests/diagnostics; never persisted.
++    if (const char* env = std::getenv("GBARECOMP_FPS_CAP")) {
++        const int cap = std::atoi(env);
++        if (frame_rate_cap_valid(cap)) b->frame_rate_cap = cap;
++    }
+ #if defined(GBARECOMP_GBA_PAD_BINDS)
+     if(!b->preferred_pad_guid.empty() && b->controller) {
+         char guid[40];SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(
+@@ -3095,6 +3324,10 @@ void HostWindow::set_fullscreen(int mode) {
                              : 0;
      if (SDL_SetWindowFullscreen(b->window, flag) == 0) {
          b->fullscreen = mode;
@@ -1277,7 +1477,7 @@ index 55be916..92ea80a 100644
          // Record which panel/mode the cadence data now runs on.
          log_display_mode(b->window,
                           mode == 2 ? "fullscreen-exclusive"
-@@ -3169,9 +3341,9 @@ void HostWindow::set_integer_scale(bool enabled) {
+@@ -3169,9 +3402,9 @@ void HostWindow::set_integer_scale(bool enabled) {
  #endif
      save_presentation_settings(b->launcher_config_path, b->integer_scale, b->scanlines, b->scanline_strength);
  #if !defined(__ANDROID__)
@@ -1289,7 +1489,7 @@ index 55be916..92ea80a 100644
  #endif
  }
  
-@@ -3212,14 +3384,11 @@ void HostWindow::set_resize_driven_view(bool enabled) {
+@@ -3212,14 +3445,11 @@ void HostWindow::set_resize_driven_view(bool enabled) {
      auto* b = static_cast<Backend*>(impl_);
      b->resize_driven_view = enabled;
  #if !defined(__ANDROID__)
@@ -1308,7 +1508,7 @@ index 55be916..92ea80a 100644
  }
  
  #if defined(GBARECOMP_RUNTIME_UI)
-@@ -3289,6 +3458,30 @@ void HostWindow::set_touch_config_dir(const char* dir) {
+@@ -3289,6 +3519,30 @@ void HostWindow::set_touch_config_dir(const char* dir) {
          } else if (SDL_strcasecmp(key, "toggle_y") == 0) {
              b->toggle_fy = std::clamp(static_cast<float>(std::atof(val)), 0.0f, 1.0f);
              b->toggle_pos_saved = true;
@@ -1339,7 +1539,7 @@ index 55be916..92ea80a 100644
          }
      });
      ini_scan_section((b->touch_config_dir + "/config.ini").c_str(), "Audio",
-@@ -3340,6 +3533,33 @@ void HostWindow::set_touch_pad_visible(bool visible) {
+@@ -3340,6 +3594,33 @@ void HostWindow::set_touch_pad_visible(bool visible) {
      std::fflush(stderr);
  }
  
@@ -1373,7 +1573,7 @@ index 55be916..92ea80a 100644
  void HostWindow::set_view_margins(std::uint32_t left, std::uint32_t right,
                                    std::uint32_t top, std::uint32_t bottom) {
      if (!open_ || !impl_) return;
-@@ -3370,6 +3590,11 @@ void HostWindow::set_scene_presentation(bool anchor_top, bool black_bars) {
+@@ -3370,6 +3651,11 @@ void HostWindow::set_scene_presentation(bool anchor_top, bool black_bars) {
      if (open_ && impl_) static_cast<Backend*>(impl_)->black_bars = black_bars;
  }
  
@@ -1385,7 +1585,40 @@ index 55be916..92ea80a 100644
  bool HostWindow::wait_for_foreground() {
      if (!open_ || !impl_) return false;
      auto* b = static_cast<Backend*>(impl_);
-@@ -3557,6 +3782,10 @@ HostWindow::Events HostWindow::pump() {
+@@ -3435,6 +3721,32 @@ void host_request_settings_menu() {
+     g_settings_menu_requested.store(true);
+ }
+ 
++
++unsigned HostWindow::display_refresh() const {
++    const auto* b = static_cast<const Backend*>(impl_);
++    const int index = b && b->window ? SDL_GetWindowDisplayIndex(b->window) : -1;
++    SDL_DisplayMode mode{};
++    if (index >= 0 && SDL_GetCurrentDisplayMode(index, &mode) == 0 &&
++        mode.refresh_rate > 0 && mode.refresh_rate <= 1000)
++        return unsigned(mode.refresh_rate);
++    return 0;  // unknown: caller must not clamp to a guessed 60
++}
++
++void HostWindow::set_frame_rate_cap(int cap) {
++    if (!impl_ || !frame_rate_cap_valid(cap)) return;
++    auto* b = static_cast<Backend*>(impl_);
++    if (b->frame_rate_cap == cap) return;
++    b->frame_rate_cap = cap;
++    save_frame_rate_cap(b);
++    std::fprintf(stderr, "[presentation] frame rate cap %d (display %u Hz)\n",
++                 cap, display_refresh());
++}
++
++int HostWindow::frame_rate_cap() const {
++    if (!impl_) return 60;
++    return static_cast<const Backend*>(impl_)->frame_rate_cap;
++}
++
+ void HostWindow::set_fps_readout(bool on) {
+     if (!open_ || !impl_) return;
+     auto* b = static_cast<Backend*>(impl_);
+@@ -3557,6 +3869,10 @@ HostWindow::Events HostWindow::pump() {
                  te.in_view = presentation_point_to_logical(
                      b->last_layout, b->base_w, b->base_h, px, py,
                      &te.view_x, &te.view_y);
@@ -1396,7 +1629,7 @@ index 55be916..92ea80a 100644
                  TouchHub::instance().submit(te);
              };
              const PadLayout pad = compute_pad_layout(b);
-@@ -3565,8 +3794,71 @@ HostWindow::Events HostWindow::pump() {
+@@ -3565,8 +3881,71 @@ HostWindow::Events HostWindow::pump() {
                      touch->x = touch->start_x = px;
                      touch->y = touch->start_y = py;
                      const uint16_t buttons =
@@ -1469,7 +1702,7 @@ index 55be916..92ea80a 100644
  #if defined(GBARECOMP_RUNTIME_UI)
                      if (menu_button_available(b) && pad.menu.contains(px, py)) {
                          // This finger belongs to Settings, never to the guest.
-@@ -3593,9 +3885,20 @@ HostWindow::Events HostWindow::pump() {
+@@ -3593,9 +3972,20 @@ HostWindow::Events HostWindow::pump() {
              } else if (auto* touch = find_touch(b, e.tfinger.fingerId)) {
                  touch->x = px;
                  touch->y = py;
@@ -1492,7 +1725,7 @@ index 55be916..92ea80a 100644
                          ? pad_buttons_at(pad, px, py, b->px_per_mm) : 0;
                  } else if (touch->routed) {
                      route(e.type == SDL_FINGERUP ? TouchPhase::Up : TouchPhase::Move);
-@@ -3643,6 +3946,10 @@ HostWindow::Events HostWindow::pump() {
+@@ -3643,6 +4033,10 @@ HostWindow::Events HostWindow::pump() {
              g.start_in_view = presentation_point_to_logical(
                  b->last_layout, b->base_w, b->base_h, g.drawable_x, g.drawable_y,
                  &g.view_x, &g.view_y);
@@ -1503,7 +1736,19 @@ index 55be916..92ea80a 100644
              g.start_view_x = g.view_x;
              g.start_view_y = g.view_y;
              TouchHub::instance().submit_gesture(g);
-@@ -3942,12 +4249,18 @@ void HostWindow::set_touch_config_dir(const char* /*dir*/) {}
+@@ -3901,8 +4295,10 @@ bool HostWindow::drawable_size(int* /*width*/, int* /*height*/) const {
+ bool HostWindow::hd_jobs_available() { return false; }
+ bool HostWindow::present_hd(const gba::GbaHighResolutionFrame::DrawFrame&) { return false; }
+ bool HostWindow::readback_hd(std::vector<uint8_t>&,unsigned&,unsigned&) { return false; }
++unsigned HostWindow::display_refresh() const { return 0; }
++void HostWindow::set_frame_rate_cap(int) {}
++int  HostWindow::frame_rate_cap() const { return 60; }
+ #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+-unsigned HostWindow::display_refresh() const { return 60; }
+ bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>&,
+                                 unsigned, const gba::GbaNativeDrawFrame*, unsigned, unsigned) { return false; }
+ bool HostWindow::readback_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>&,std::vector<uint8_t>&) { return false; }
+@@ -3942,12 +4338,18 @@ void HostWindow::set_touch_config_dir(const char* /*dir*/) {}
  bool HostWindow::touch_controls_available() const { return false; }
  bool HostWindow::touch_pad_visible() const { return false; }
  void HostWindow::set_touch_pad_visible(bool /*visible*/) {}
@@ -1523,7 +1768,7 @@ index 55be916..92ea80a 100644
  void HostWindow::haptic_pulse(int, float) {}
  void host_haptic_pulse(int, float) {}
 diff --git a/src/runtime/host_window.h b/src/runtime/host_window.h
-index 772d61c..66b596a 100644
+index 772d61c..5c4814b 100644
 --- a/src/runtime/host_window.h
 +++ b/src/runtime/host_window.h
 @@ -142,6 +142,11 @@ public:
@@ -1549,11 +1794,45 @@ index 772d61c..66b596a 100644
      // Orientation policy for rotating platforms: 0 landscape, 1 portrait,
      // 2 any. Must be set BEFORE open(); ignored on desktop.
      void set_orientation_policy(int policy) { orientation_policy_ = policy; }
+@@ -168,6 +177,14 @@ public:
+ 
+     void set_fps_readout(bool on);      // presents-per-second in the title bar
+     bool fps_readout() const;
++    // Presentation frame-rate cap (30/45/60/75/90/120/144, default 60).
++    // Presentation only: the guest always runs at its native 59.7275 Hz;
++    // caps below 60 skip presents, caps above re-present the last guest
++    // frame. Persisted in config.ini [Display] frame_rate_cap.
++    void set_frame_rate_cap(int cap);
++    int  frame_rate_cap() const;
++    // Refresh rate of the display the window is on, 0 when unknown.
++    unsigned display_refresh() const;
+     bool assist_tools_enabled() const;
+     int  fast_forward_multiplier() const;
+ 
+@@ -193,7 +210,6 @@ public:
+     bool present_hd(const gba::GbaHighResolutionFrame::DrawFrame& frame);
+     bool readback_hd(std::vector<uint8_t>& rgb, unsigned& width, unsigned& height);
+ #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+-    unsigned display_refresh() const;
+     bool present_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>&,
+                         unsigned camera_mask = 0,
+                         const gba::GbaNativeDrawFrame* previous = nullptr,
 diff --git a/src/runtime/host_window_web.cpp b/src/runtime/host_window_web.cpp
-index cb74b13..bf4753f 100644
+index cb74b13..87fa225 100644
 --- a/src/runtime/host_window_web.cpp
 +++ b/src/runtime/host_window_web.cpp
-@@ -492,6 +492,7 @@ void HostWindow::set_host_overlay(void (*overlay)(HostOverlay*)) { if(impl_) bac
+@@ -442,6 +442,10 @@ type HostWindow::getter()const{return impl_?backend(impl_)->shared.control.field
+ CONTROL_SETGET(set_volume,volume,volume,int,100,std::clamp(v,0,100))
+ CONTROL_SETGET(set_audio_enabled,audio_enabled,audioEnabled,bool,false,v)
+ CONTROL_SETGET(set_fps_readout,fps_readout,fps,bool,false,v)
++// Web host: page owns presentation cadence; cap is a no-op there.
++unsigned HostWindow::display_refresh() const { return 0; }
++void HostWindow::set_frame_rate_cap(int) {}
++int  HostWindow::frame_rate_cap() const { return 60; }
+ void HostWindow::set_linear_filter(bool v){if(impl_)backend(impl_)->shared.control.filter=v?1:0;}
+ bool HostWindow::linear_filter()const{return impl_&&backend(impl_)->shared.control.filter.load()==1;}
+ // Browser presentation uses the page's own controls rather than the desktop
+@@ -492,6 +496,7 @@ void HostWindow::set_host_overlay(void (*overlay)(HostOverlay*)) { if(impl_) bac
  float HostWindow::px_per_mm() const { return impl_ ? geometry(*backend(impl_)).px_per_mm : 96.0f/25.4f; }
  void HostWindow::set_presentation_anchor_top(bool anchor_top) { if(impl_) backend(impl_)->shared.control.anchorTop=anchor_top?1:0; }
  void HostWindow::set_scene_presentation(bool anchor_top, bool) { set_presentation_anchor_top(anchor_top); }
@@ -1590,10 +1869,18 @@ index 3347d3d..a7cc406 100644
      X(gba::g_ws_obj_window_x_provider) \
      X(g_ws_extra) X(g_ws_extra_left) X(g_ws_extra_right) X(g_ws_view_width)
 diff --git a/src/runtime/runtime.cpp b/src/runtime/runtime.cpp
-index c166c21..ee73742 100644
+index c166c21..69d079e 100644
 --- a/src/runtime/runtime.cpp
 +++ b/src/runtime/runtime.cpp
-@@ -292,6 +292,7 @@ struct RuntimeUiContext {
+@@ -277,6 +277,7 @@ struct Args {
+ // menu exists to replace.
+ #define GBARECOMP_UI_KEY_STATE_SLOT "system.state_slot"
+ #define GBARECOMP_UI_KEY_FPS        "display.fps_readout"
++#define GBARECOMP_UI_KEY_FPS_CAP    "display.frame_rate_cap"
+ #define GBARECOMP_UI_KEY_ASSIST_ENABLED "assist.enabled"
+ #define GBARECOMP_UI_KEY_FAST_FORWARD   "assist.fast_forward"
+ #define GBARECOMP_UI_KEY_FAST_FORWARD_SPEED "assist.fast_forward_speed"
+@@ -292,6 +293,7 @@ struct RuntimeUiContext {
      RecompRuntimeUi* ui = nullptr;
      float* gyro_sensitivity = nullptr;
      int* internal_resolution = nullptr;
@@ -1601,8 +1888,11 @@ index c166c21..ee73742 100644
      int view_mode = RECOMP_RUNTIME_UI_VIEW_NATIVE;
      bool view_mode_dirty = false;
      // Menu-driven state slots, drained by the main loop alongside the
-@@ -329,6 +330,10 @@ int runtime_ui_get(void* opaque, const RecompRuntimeUiItem* item, int* out) {
+@@ -327,8 +329,13 @@ int runtime_ui_get(void* opaque, const RecompRuntimeUiItem* item, int* out) {
+     else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_VOLUME) == 0) *out = c->window->volume();
+     else if (std::strcmp(item->key, GBARECOMP_UI_KEY_STATE_SLOT) == 0) *out = c->state_slot;
      else if (std::strcmp(item->key, GBARECOMP_UI_KEY_FPS) == 0) *out = c->window->fps_readout();
++    else if (std::strcmp(item->key, GBARECOMP_UI_KEY_FPS_CAP) == 0) *out = c->window->frame_rate_cap();
      else if (std::strcmp(item->key, kTouchControlsUiKey) == 0)
          return touch_controls_ui_get(c->window, out);
 +    else if (std::strcmp(item->key, kTouchScaleUiKey) == 0)
@@ -1612,7 +1902,7 @@ index c166c21..ee73742 100644
      else if (std::strcmp(item->key, GBARECOMP_UI_KEY_AUDIO_ENHANCED) == 0 && c->audio)
          *out = c->audio->shadow_enabled();
      else if (std::strcmp(item->key, GBARECOMP_UI_KEY_ASSIST_ENABLED) == 0)
-@@ -358,7 +363,7 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
+@@ -358,7 +365,7 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
          c->view_mode = value;
          c->view_mode_dirty = true;
      } else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_RESOLUTION_SCALE) == 0 && c->internal_resolution)
@@ -1621,8 +1911,12 @@ index c166c21..ee73742 100644
      else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_LINEAR_FILTER) == 0)
          c->window->set_linear_filter(value != 0);
      else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_INTEGER_SCALE) == 0)
-@@ -377,6 +382,10 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
+@@ -375,8 +382,14 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
+         c->state_slot = std::clamp(value, 1, c->state_slot_count);
+     else if (std::strcmp(item->key, GBARECOMP_UI_KEY_FPS) == 0)
          c->window->set_fps_readout(value != 0);
++    else if (std::strcmp(item->key, GBARECOMP_UI_KEY_FPS_CAP) == 0)
++        c->window->set_frame_rate_cap(value);
      else if (std::strcmp(item->key, kTouchControlsUiKey) == 0)
          return touch_controls_ui_set(c->window, value);
 +    else if (std::strcmp(item->key, kTouchScaleUiKey) == 0)
@@ -1632,7 +1926,7 @@ index c166c21..ee73742 100644
      else if (std::strcmp(item->key, GBARECOMP_UI_KEY_AUDIO_ENHANCED) == 0 && c->audio) {
          runtime_mmio_catch_up();
          c->audio->set_shadow_enabled(value != 0);
-@@ -438,6 +447,11 @@ int runtime_ui_action(void* opaque, const RecompRuntimeUiItem* item) {
+@@ -438,6 +451,11 @@ int runtime_ui_action(void* opaque, const RecompRuntimeUiItem* item) {
          recomp_runtime_ui_close(c->ui);
          return 1;
      }
@@ -1644,7 +1938,7 @@ index c166c21..ee73742 100644
      if (c->opts && c->opts->ui_action) return c->opts->ui_action(item->key);
      return 0;
  }
-@@ -1849,11 +1863,28 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -1849,11 +1867,28 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
  #if defined(GBARECOMP_DEFERRED_HD_EXPERIMENT) && !defined(GBARECOMP_GPU_HD_EXPERIMENT)
      ppu.set_deferred_hd_rendering(true);
  #endif
@@ -1675,7 +1969,7 @@ index c166c21..ee73742 100644
      if (bios.loaded()) bus.set_bios(&bios);
      else bus.enable_native_bios();
      bus.request_audio_shadow(args.audio_shadow);  // [audio].shadow default; env can override
-@@ -2003,8 +2034,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -2003,8 +2038,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
  #if defined(GBARECOMP_RUNTIME_UI)
      RuntimeUiContext runtime_ui_context;
      runtime_ui_context.opts = &opts;
@@ -1690,7 +1984,7 @@ index c166c21..ee73742 100644
      runtime_ui_context.view_mode = resize_view_enabled
          ? RECOMP_RUNTIME_UI_VIEW_ADAPTIVE
          : args.view_width > 240 ? RECOMP_RUNTIME_UI_VIEW_FIXED_16_9
-@@ -3427,7 +3463,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -3427,7 +3467,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
  #endif
  #endif
      auto present_live_frame = [&]() {
@@ -1700,7 +1994,70 @@ index c166c21..ee73742 100644
  #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
          sync_native_draw();
          if (auto frame=ppu.native_draw_frame()) {
-@@ -3574,6 +3611,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -3444,7 +3485,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+                     current.number = ppu.frame_count();
+                     current.timeline = pacer->timeline();
+                     current.picture = frame;
+-                    current.hz = fixed_rate ? fixed_rate : win.display_refresh();
++                    current.hz = fixed_rate ? fixed_rate : (win.display_refresh() ? win.display_refresh() : 60u);
+                     if (last_motion_rate != current.hz) {
+                         last_motion_rate = current.hz;
+                         std::fprintf(stderr,"[presentation] field target=%u Hz (%s)\n",
+@@ -3514,6 +3555,53 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+ #endif
+ #endif
+     };
++
++    // ── Presentation frame-rate cap (Display > Frame rate) ─────────────
++    // The guest always runs at its native 59.7275 Hz and the FramePacer
++    // remains the only emulation clock. The cap only decides how often
++    // the finished guest frame is presented: below 60 some presents are
++    // skipped (audio/input/pacing still run every guest frame, so game
++    // speed never changes), above 60 the same guest frame is re-presented
++    // inside the pacer wait (no invented frames; overlays/menu still
++    // refresh at the higher cadence). The effective cap is clamped to
++    // the display refresh rate when SDL reports one. 60 = one present
++    // per guest frame, exactly the historical behaviour.
++    int fps_cap_credit = 0;        // rational accumulator, units of cap/60
++    int fps_cap_effective = 60;    // last effective cap (change resets)
++    auto fps_cap_due = [&](uint64_t banked) -> int {
++        int cap = win.frame_rate_cap();
++        const unsigned refresh = win.display_refresh();
++        if (refresh > 0 && int(refresh) < cap) cap = int(refresh);
++        if (cap != fps_cap_effective) {
++            fps_cap_effective = cap;
++            fps_cap_credit = 0;
++            std::fprintf(stderr,
++                         "[presentation] frame rate cap effective %d "
++                         "(display %u Hz)\n", cap, refresh);
++        }
++        fps_cap_credit += cap * int(std::min<uint64_t>(banked, 16));
++        int due = fps_cap_credit / 60;
++        fps_cap_credit %= 60;
++        if (due > 4) {  // stall: drop the backlog, never burst presents
++            due = 4;
++            fps_cap_credit = 0;
++        }
++        return due;
++    };
++    // Pace one guest-frame boundary, spreading repeat presents of the
++    // same frame across the pacer wait. Late repeats are dropped by
++    // wait_for_sample; the guest deadline is never pushed back.
++    auto pace_with_repeats = [&](uint64_t banked, int repeats) {
++        if (!pacer) return;
++        if (repeats > 0 && banked == 1 && !pacer->uncapped()) {
++            const uint64_t span = uint64_t(repeats) + 1;
++            for (int i = 1; i <= repeats; ++i) {
++                if (pacer->wait_for_sample(uint64_t(i), 0, span))
++                    present_live_frame();
++            }
++        }
++        pacer->wait_for_next_frame(banked);
++    };
+     auto apply_runtime_view_geometry = [&](ViewGeometry geometry) -> bool {
+         if (opts.view_geometry) opts.view_geometry(&geometry, 0, 0);
+         if (geometry.width == ppu.render_width() && geometry.height == ppu.render_height()) return false;
+@@ -3574,6 +3662,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
          RunOptions::PresentationRequest request;
          if (opts.presentation_request) opts.presentation_request(&request);
          win.set_scene_presentation(request.anchor_top, request.black_bars);
@@ -1708,7 +2065,7 @@ index c166c21..ee73742 100644
          if (!resize_view_enabled) return false;
          int drawable_w = 0;
          int drawable_h = 0;
-@@ -3824,7 +3862,25 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -3824,7 +3913,25 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
          runtime_ui_config.menu.callbacks.get_text = runtime_ui_get_text;
          runtime_ui_config.menu.callbacks.set_text = runtime_ui_set_text;
  #endif
@@ -1735,7 +2092,7 @@ index c166c21..ee73742 100644
              static const char* const resolution_choices[] = {
                  "1x", "2x", "3x", "4x",
                  "5x (experimental)", "6x (experimental)", "7x (experimental)",
-@@ -4001,8 +4057,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -4001,8 +4108,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
              runtime_ui_extras.push_back(enhanced_item);
          }
  
@@ -1749,6 +2106,133 @@ index c166c21..ee73742 100644
  
          RecompRuntimeUiItem fps_item{};
          fps_item.key         = GBARECOMP_UI_KEY_FPS;
+@@ -4012,6 +4123,24 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+         fps_item.type        = RECOMP_RUNTIME_UI_BOOL;
+         runtime_ui_extras.push_back(fps_item);
+ 
++        {
++            static const char* const cap_choices[] = {
++                "30", "45", "60", "75", "90", "120", "144"};
++            static constexpr int cap_values[] = {30, 45, 60, 75, 90, 120, 144};
++            static const RecompRuntimeUiItem cap_item{
++                GBARECOMP_UI_KEY_FPS_CAP,
++                "Display", "Frame rate",
++                "How often the picture is presented, matched to your "
++                "screen (never above its refresh rate). The game itself "
++                "always runs at its native speed: 30/45 present fewer "
++                "frames (saves battery), above 60 re-presents the same "
++                "frame for smoother menus/overlays on fast screens.",
++                RECOMP_RUNTIME_UI_CHOICE, 30, 144, 1,
++                cap_choices, sizeof(cap_choices) / sizeof(*cap_choices),
++                cap_values};
++            runtime_ui_extras.push_back(cap_item);
++        }
++
+         if (opts.ui_extra_items && opts.ui_extra_item_count) {
+             const auto* game_items =
+                 static_cast<const RecompRuntimeUiItem*>(opts.ui_extra_items);
+@@ -5040,9 +5169,23 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+                 uint64_t fp_t3 = 0;
+                 uint64_t fp_t4 = 0;
+                 if (phase_active) fp_t0 = FramePhaseRing::now_ns();
+-                const bool present_frame = !fast_forward_active ||
+-                    (frame % static_cast<uint64_t>(
+-                         fast_forward_multiplier) == 0);
++                // Frame-rate cap: decide presents for this boundary.
++                // Bypassed in fast-forward, uncapped/benchmark and
++                // capture runs, which keep their historical cadence.
++                int repeat_presents = 0;
++                bool cap_present = true;
++                if (!fast_forward_active && pacer && !pacer->uncapped() &&
++                    !framedump_dir && !gbarecomp::capture::requested()) {
++                    const int due =
++                        fps_cap_due(frame - last_presented_frame);
++                    cap_present = due >= 1;
++                    repeat_presents = cap_present ? due - 1 : 0;
++                }
++                const bool present_frame =
++                    (!fast_forward_active ||
++                     (frame % static_cast<uint64_t>(
++                          fast_forward_multiplier) == 0)) &&
++                    cap_present;
+                 if (present_frame) {
+ #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+                     (void)sync_resize_driven_view();
+@@ -5092,7 +5235,17 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+                 // skip). The pacer throttles all of them.
+                 const uint64_t banked_frames = frame - last_presented_frame;
+                 last_presented_frame = frame;
+-                if (present_frame) {
++                if (!fast_forward_active) {
++                    // Count guest frames, not presents: a 30 cap must not
++                    // double a --frames session, a 120 cap must not halve
++                    // it. Pace every boundary even when the cap skips the
++                    // present, so game speed is cap-independent.
++                    frames_presented += banked_frames;
++                    if ((args.frames >= 0 && frames_presented >= args.frames) ||
++                        gbarecomp::capture::should_exit())
++                        host_quit = true;
++                    pace_with_repeats(banked_frames, repeat_presents);
++                } else if (present_frame) {
+                     ++frames_presented;
+                     if ((args.frames >= 0 && frames_presented >= args.frames) ||
+                         gbarecomp::capture::should_exit())
+@@ -5491,9 +5644,23 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+                 uint64_t fp_t3 = 0;
+                 uint64_t fp_t4 = 0;
+                 if (phase_active) fp_t0 = FramePhaseRing::now_ns();
+-                const bool present_frame = !fast_forward_active ||
+-                    (frame % static_cast<uint64_t>(
+-                         fast_forward_multiplier) == 0);
++                // Frame-rate cap: decide presents for this boundary.
++                // Bypassed in fast-forward, uncapped/benchmark and
++                // capture runs, which keep their historical cadence.
++                int repeat_presents = 0;
++                bool cap_present = true;
++                if (!fast_forward_active && pacer && !pacer->uncapped() &&
++                    !framedump_dir && !gbarecomp::capture::requested()) {
++                    const int due =
++                        fps_cap_due(frame - last_presented_frame);
++                    cap_present = due >= 1;
++                    repeat_presents = cap_present ? due - 1 : 0;
++                }
++                const bool present_frame =
++                    (!fast_forward_active ||
++                     (frame % static_cast<uint64_t>(
++                          fast_forward_multiplier) == 0)) &&
++                    cap_present;
+                 if (present_frame) {
+ #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+                     (void)sync_resize_driven_view();
+@@ -5542,15 +5709,24 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+                 dispatches_since_pump = 0;
+                 const uint64_t banked_frames = frame - last_presented_frame;
+                 last_presented_frame = frame;
+-                if (present_frame) {
++                if (!fast_forward_active) {
++                    // Guest-frame counting and per-boundary pacing as in
++                    // the present-in-place hook (frame-rate cap).
++                    frames_presented += banked_frames;
++                    if ((args.frames >= 0 && frames_presented >= args.frames) ||
++                        gbarecomp::capture::should_exit()) {
++                        host_quit = true;
++                    }
++                    pace_with_repeats(banked_frames, repeat_presents);
++                } else if (present_frame) {
+                     ++frames_presented;
+                     if ((args.frames >= 0 && frames_presented >= args.frames) ||
+                         gbarecomp::capture::should_exit()) {
+                         host_quit = true;
+                     }
+-                    // Normal play presents/paces every frame. Fast-forward
+-                    // runs N guest frames per one paced host presentation,
+-                    // making its selected multiplier independent of monitor Hz.
++                    // Fast-forward runs N guest frames per one paced host
++                    // presentation, making its selected multiplier
++                    // independent of monitor Hz.
+                     if (pacer) pacer->wait_for_next_frame(banked_frames);
+                 }
+                 if (phase_active) {
 diff --git a/src/runtime/runtime.h b/src/runtime/runtime.h
 index 0539619..d4a7520 100644
 --- a/src/runtime/runtime.h
