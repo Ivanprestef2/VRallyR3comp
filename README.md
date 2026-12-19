@@ -1,4 +1,4 @@
-## VRally3Recomp v1.0.2 (en preparación)
+## VRally3Recomp v1.0.2
 
 Autor: **Ivanprestef2**. Proyecto desarrollado con asistencia de IA (Muse,
 bajo dirección y pruebas de Ivanprestef2).
