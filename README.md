@@ -31,6 +31,9 @@ Copia soportada (única verificada):
 Otras revisiones/regiones no están verificadas y probablemente fallen la
 verificación de hash o la cobertura de funciones.
 
+##Que paso con la 1.0.0 y 1.0.2?
+Basicamente se descartaron debido a todos los errores ocasionados en esas versiones xd
+
 ## Cambios en v1.0.3
 
 Reconstruida sobre la base limpia de v1.0.1 (cuyo renderizado de escena y
