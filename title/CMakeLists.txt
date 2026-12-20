@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(VRally3Recomp VERSION 1.0.2 LANGUAGES C CXX)
+project(VRally3Recomp VERSION 1.0.3 LANGUAGES C CXX)
 set(GBARECOMP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/gbarecomp" CACHE PATH "Shared engine")
 include("${GBARECOMP_ROOT}/cmake/GbaGame.cmake")
 if(ANDROID)
