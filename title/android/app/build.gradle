@@ -11,8 +11,8 @@ def engineRoot = pick("gbarecompRoot", "GBARECOMP_ROOT", new File(gameRoot, "gba
 def uiRoot = pick("recompUiRoot", "RECOMP_UI_ROOT", new File(gameRoot, "recomp-ui"))
 ext.gbaGame = [
     applicationId : "com.ivan.vrally3recomp",
-    versionCode   : 16,
-    versionName   : "1.0.3",
+    versionCode   : 17,
+    versionName   : "1.0.4",
     title         : "V-Rally 3",
     romLabel      : "V-Rally 3 (Europe) ROM",
     romSha1       : ["edc0dce8388b92e89bbe34cdeefc1320f4c392a1"],

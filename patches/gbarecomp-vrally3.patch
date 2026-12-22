@@ -470,7 +470,7 @@ index d47b3a1..69926a7 100644
                  }
                  if (!policy.margin_objects.empty() && policy.margin_objects[x].valid) {
 diff --git a/src/gba/gba_ppu.cpp b/src/gba/gba_ppu.cpp
-index 21c210b..d65a2fb 100644
+index 21c210b..274dc75 100644
 --- a/src/gba/gba_ppu.cpp
 +++ b/src/gba/gba_ppu.cpp
 @@ -76,7 +76,11 @@ extern "C" int (*g_ws_obj_window_x_provider)(int, int, int*) = nullptr;
@@ -547,23 +547,27 @@ index 21c210b..d65a2fb 100644
              }
              submit(x, color,
                     static_cast<int>(bg_priority * 256 + 128 + layer),
-@@ -1363,6 +1404,15 @@ void render_scanline_impl(uint8_t* rgb,
+@@ -1363,6 +1404,19 @@ void render_scanline_impl(uint8_t* rgb,
          int sx = static_cast<int>(attr1 & 0x1FFu);
          if (sy >= 160) sy -= 256;
          if (sx & 0x100) sx -= 0x200;
 +        bool authored_y = false;
++        int authored_kind = 0;
 +        if (g_ws_obj_attr_y_provider_native && g_ws_obj_attr_y_provider) {
 +            int authored_sy = sy;
-+            if (g_ws_obj_attr_y_provider(idx, attr0, attr1, attr2,
-+                                         &authored_sy)) {
++            authored_kind = g_ws_obj_attr_y_provider(
++                idx, attr0, attr1, attr2, &authored_sy);
++            if (authored_kind) {
 +                sy = authored_sy;
-+                authored_y = true;
++                // 1 = presentation HUD (front + opaque); 2 = relocate
++                // only, keeping guest priority/blend (backdrop pieces).
++                authored_y = authored_kind == 1;
 +            }
 +        }
          bool color256 = (attr0 & 0x2000u) != 0;
          uint32_t tile_num = attr2 & 0x3FFu;
          if (bg_mode >= 3 && tile_num < 512u) return;
-@@ -1378,7 +1428,11 @@ void render_scanline_impl(uint8_t* rgb,
+@@ -1378,11 +1432,21 @@ void render_scanline_impl(uint8_t* rgb,
          // priority p+1 (this is what lets the player walk BEHIND roof/tree
          // tops). The stride MUST exceed 128 so OBJ idx (0..127) can't bleed
          // into the next priority's BG band.
@@ -576,7 +580,18 @@ index 21c210b..d65a2fb 100644
          bool obj_target2 = (second_targets & (1u << 4)) != 0;
          auto emit_obj = [&](int tex_x, int tex_y, int screen_x) {
              if (screen_x < 0 || screen_x >= static_cast<int>(kScreenWidth)) return;
-@@ -1415,8 +1469,10 @@ void render_scanline_impl(uint8_t* rgb,
+-            if (!layer_enabled(static_cast<uint32_t>(screen_x), 4)) return;
++            // Provider-relocated HUD (kind 1) sits at rows the guest
++            // OBJ window never enabled -- it was authored for the
++            // cropped band -- so the window mask would erase it at
++            // native scale while the HD path drew it. Exempt only
++            // relocated HUD; backdrop nudges (kind 2) keep the mask.
++            if (authored_kind != 1 &&
++                !layer_enabled(static_cast<uint32_t>(screen_x), 4)) return;
+             int tile_x_in_sprite = tex_x >> 3;
+             int tile_y_in_sprite = tex_y >> 3;
+             int px_in_tile = tex_x & 7;
+@@ -1415,8 +1479,10 @@ void render_scanline_impl(uint8_t* rgb,
              // OBJ is an ordinary BLDCNT 1st target inside an effect window.
              // Semi-transparent OBJ also forces alpha independently of the
              // window color-effect flag. OBJ visibility was checked above.
@@ -589,7 +604,36 @@ index 21c210b..d65a2fb 100644
          };
          if (rot_scale) {
              int bw = disable_or_double ? sw * 2 : sw;
-@@ -2292,13 +2348,15 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
+@@ -1511,10 +1577,27 @@ void render_scanline_impl(uint8_t* rgb,
+             if (shape >= 3 || (bg_mode >= 3 && (a2 & 0x3ff) < 512)) continue;
+             int sy = a0 & 255;
+             if (sy >= 160) sy -= 256;
++            // Provider-relocated sprites (widescreen HUD/arrow) must
++            // be row-tested at their relocated Y, not the authored
++            // one: testing authored Y dropped the top HUD entirely
++            // at native scale (its shifted rows never got a job),
++            // while the HD path, which renders whole frames, drew
++            // it. Relocated HUD also sorts front, as in render_obj.
++            int authored_kind = 0;
++            if (g_ws_obj_attr_y_provider_native &&
++                g_ws_obj_attr_y_provider) {
++                int authored_sy = sy;
++                authored_kind = g_ws_obj_attr_y_provider(
++                    int(index), a0, a1, a2, &authored_sy);
++                if (authored_kind) sy = authored_sy;
++            }
+             const int height = kSpriteWH[shape][size][1] *
+                 ((affine && (a0 & 0x200)) ? 2 : 1);
+             if (int(y) < sy || int(y) >= sy + height) continue;
+-            jobs[count++] = {int(((a2 >> 10) & 3) * 256 + index), int(index), 4};
++            jobs[count++] = {authored_kind == 1
++                                 ? int(index)
++                                 : int(((a2 >> 10) & 3) * 256 + index),
++                             int(index), 4};
+         }
+         std::sort(jobs, jobs + count, [](const DrawJob& a, const DrawJob& b) {
+             return a.key < b.key;
+@@ -2292,13 +2375,15 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
                       static_cast<int32_t>(-static_cast<int>(ox)) * pa;
          int32_t yt = refy + static_cast<int32_t>(y) * pd +
                       static_cast<int32_t>(-static_cast<int>(ox)) * pc;
@@ -607,7 +651,7 @@ index 21c210b..d65a2fb 100644
              if (tex_x < 0 || tex_x >= bmp_w || tex_y < 0 || tex_y >= bmp_h)
                  continue;
              const uint32_t off = frame_base +
-@@ -2306,16 +2364,43 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
+@@ -2306,16 +2391,43 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
                   static_cast<uint32_t>(tex_x)) * bpp;
              if (off + bpp > 96u * 1024u) continue;
              uint16_t color;
@@ -656,16 +700,35 @@ index 21c210b..d65a2fb 100644
                     blend_enabled(x) && ((first_targets & (1u << layer)) != 0),
                     (second_targets & (1u << layer)) != 0);
          }
-@@ -2848,7 +2933,7 @@ GbaNativeDrawFrame::RowPolicy capture_native_policy(
+@@ -2439,11 +2551,13 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
+             int sx = raw_sx;
+             if (sy >= 160) sy -= 256;
+             int authored_sy = sy;
+-            const bool authored_y = g_ws_obj_attr_y_provider &&
+-                g_ws_obj_attr_y_provider(idx, attr0, attr1, attr2, &authored_sy);
+-            if (native_equivalent && authored_y && authored_sy!=sy) *native_equivalent=false;
+-            if (!native_row && !authored_y) continue;
+-            if (authored_y) sy = authored_sy;
++            const int authored = g_ws_obj_attr_y_provider
++                ? g_ws_obj_attr_y_provider(idx, attr0, attr1, attr2, &authored_sy)
++                : 0;
++            const bool authored_y = authored == 1;
++            if (native_equivalent && authored && authored_sy!=sy) *native_equivalent=false;
++            if (!native_row && !authored) continue;
++            if (authored) sy = authored_sy;
+             auto resolve_sx = [&] {
+                 int provided_sx = sx;
+                 if (g_ws_obj_attr_x_provider &&
+@@ -2848,7 +2962,7 @@ GbaNativeDrawFrame::RowPolicy capture_native_policy(
          auto& object=row.objects[index];object.captured=true;
          const int raw_x=a1&511;int sx=(raw_x&256)?raw_x-512:raw_x,sy=a0&255;
          if(sy>=160)sy-=256;
 -        object.authored_y=wide && g_ws_obj_attr_y_provider && g_ws_obj_attr_y_provider(index,a0,a1,a2,&sy);
-+        object.authored_y=(wide || g_ws_obj_attr_y_provider_native) && g_ws_obj_attr_y_provider && g_ws_obj_attr_y_provider(index,a0,a1,a2,&sy);
++        object.authored_y=(wide || g_ws_obj_attr_y_provider_native) && g_ws_obj_attr_y_provider && g_ws_obj_attr_y_provider(index,a0,a1,a2,&sy)==1;
          if(!native_row && !object.authored_y){object.enabled=false;continue;}
          if(wide) {
              int mapped=raw_x;
-@@ -3278,11 +3363,19 @@ void GbaPpu::render_scanline(uint32_t y,
+@@ -3278,11 +3392,19 @@ void GbaPpu::render_scanline(uint32_t y,
      // The enhanced surface consumes only published raster inputs. Its tile
      // stack and history never replace native pixels or advance device time.
      GbaHighResolutionFrame* hd = high_resolution_.get();
@@ -686,7 +749,7 @@ index 21c210b..d65a2fb 100644
      if (!view_expanded()) {
          // Canonical and enhanced pixels can share preparation when the latter
          // has no presentation-only coordinate/content policy. Their outputs
-@@ -3298,6 +3391,20 @@ void GbaPpu::render_scanline(uint32_t y,
+@@ -3298,6 +3420,20 @@ void GbaPpu::render_scanline(uint32_t y,
                  affine_io.data(),vram,oam,pal,render_width(),0,0,hd,&native_equivalent);
              if (native_equivalent && hd->try_render_native_line(work_fb_.data()+y*kScreenWidth*3,dispcnt)) return;
          }
@@ -787,7 +850,7 @@ index 94c0a87..a80d46f 100644
      bool changed=true;
      while (changed) {
 diff --git a/src/runtime/host_window.cpp b/src/runtime/host_window.cpp
-index 55be916..92ea80a 100644
+index 55be916..ed820e4 100644
 --- a/src/runtime/host_window.cpp
 +++ b/src/runtime/host_window.cpp
 @@ -103,6 +103,8 @@ Java_org_gbarecomp_GbaNative_setDisplayDpi(JNIEnv*, jclass, jfloat xdpi, jfloat
@@ -1213,7 +1276,19 @@ index 55be916..92ea80a 100644
  #endif
  
  #if defined(GBARECOMP_NATIVE_PRESENTATION)
-@@ -2639,11 +2789,10 @@ bool HostWindow::set_surface_size(int base_w, int base_h) {
+@@ -2240,7 +2390,10 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
+             cfg.channels    = 2;
+             cfg.source_rate = 65536.0;                 // re-tuned on the first rate-tagged block
+             cfg.host_rate   = static_cast<double>(got.freq);
+-            cfg.target_ms   = 60.0;                     // steady cushion (matches NES)
++            cfg.target_ms   = 110.0;                    // steady cushion: absorbs
++                                                        // presentation/render hitches
++                                                        // without underrunning;
++                                                        // producer is the guest frame
+             cfg.preroll_ms  = 250.0;                    // boot pre-roll: hide the cold-start
+                                                         // recomp warm-up hitch (drains to target)
+             if (rab_init(&b->bridge, &cfg) == 0) b->bridge_ready = true;
+@@ -2639,11 +2792,10 @@ bool HostWindow::set_surface_size(int base_w, int base_h) {
      // A live Display choice can cross between SDL's native logical viewport
      // and the explicit wide destination. Reset both coordinate systems, or
      // Native -> 16:9 draws drawable coordinates through the old 240x160 scale.
@@ -1229,7 +1304,7 @@ index 55be916..92ea80a 100644
  #endif
      if (b->color_lut && !b->color_lut->is_passthrough())
          b->graded_fb.resize(static_cast<std::size_t>(base_w) * base_h * 3u);
-@@ -2892,35 +3041,54 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
+@@ -2892,35 +3044,54 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
          const PadLayout p = compute_pad_layout(b);
          std::fprintf(stderr,
                       "host_window: pad insets=%d,%d,%d,%d dpad=%.0f,%.0f r=%.0f "
@@ -1299,7 +1374,7 @@ index 55be916..92ea80a 100644
          int logical_w = 0, logical_h = 0;
          SDL_RenderGetLogicalSize(b->renderer, &logical_w, &logical_h);
          SDL_RenderSetLogicalSize(b->renderer, 0, 0);
-@@ -2928,9 +3096,9 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
+@@ -2928,9 +3099,9 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
          SDL_SetRenderDrawBlendMode(b->renderer, SDL_BLENDMODE_BLEND);
          SDL_SetRenderDrawColor(b->renderer, 0, 0, 0,
              static_cast<Uint8>(b->scanline_strength * 255 / 100));
@@ -1312,7 +1387,50 @@ index 55be916..92ea80a 100644
              const SDL_Rect band{layout.x, top, layout.width, bottom - top};
              SDL_RenderFillRect(b->renderer, &band);
          }
-@@ -3095,6 +3263,10 @@ void HostWindow::set_fullscreen(int mode) {
+@@ -2994,6 +3165,24 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
+     }
+ }
+ 
++void HostWindow::save_launcher_value(const char* key,
++                                     const std::string& value) {
++    if (!impl_ || !key) return;
++    auto* b = static_cast<Backend*>(impl_);
++    save_launcher_settings(b->launcher_config_path, {{key, value}});
++}
++
++int HostWindow::saved_launcher_int(const char* key, int fallback) const {
++    if (!impl_ || !key) return fallback;
++    const auto* b = static_cast<const Backend*>(impl_);
++    int result = fallback;
++    ini_scan_section(b->launcher_config_path.c_str(), "Launcher",
++                     [&](const char* k, const char* val) {
++        if (SDL_strcasecmp(k, key) == 0) result = std::atoi(val);
++    });
++    return result;
++}
++
+ void HostWindow::load_input_config(const char* dir,
+                                    bool assist_tools_default,
+                                    int fast_forward_multiplier_default,
+@@ -3064,6 +3253,17 @@ void HostWindow::load_input_config(const char* dir,
+     if(!b->controller) for(int i=0;i<SDL_NumJoysticks();++i)
+         if(open_game_controller(b,i))break;
+ #endif
++    // In-game menu choices saved under [Launcher] (see the setters):
++    // apply them here so a mute / FPS readout chosen in game survives
++    // the next boot even when the launcher is skipped.
++    ini_scan_section(config_path.c_str(), "Launcher",
++                     [this, b](const char* key, const char* val) {
++        if (SDL_strcasecmp(key, "audio_enabled") == 0 && b->audio_dev)
++            SDL_PauseAudioDevice(b->audio_dev,
++                                 std::atoi(val) != 0 ? 0 : 1);
++        else if (SDL_strcasecmp(key, "fps_readout") == 0)
++            set_fps_readout(std::atoi(val) != 0);
++    });
+ }
+ 
+ bool HostWindow::assist_tools_enabled() const {
+@@ -3095,11 +3295,16 @@ void HostWindow::set_fullscreen(int mode) {
                              : 0;
      if (SDL_SetWindowFullscreen(b->window, flag) == 0) {
          b->fullscreen = mode;
@@ -1323,7 +1441,39 @@ index 55be916..92ea80a 100644
          // Record which panel/mode the cadence data now runs on.
          log_display_mode(b->window,
                           mode == 2 ? "fullscreen-exclusive"
-@@ -3169,9 +3341,9 @@ void HostWindow::set_integer_scale(bool enabled) {
+                          : mode == 1 ? "fullscreen-borderless"
+                                      : "windowed");
++        save_launcher_value("fullscreen", std::to_string(mode));
+     }
+ }
+ 
+@@ -3121,6 +3326,7 @@ void HostWindow::adjust_scale(int delta) {
+     if (s > 8) s = 8;
+     if (s == b->scale) return;
+     b->scale = s;
++    save_launcher_value("scale", std::to_string(s));
+     SDL_SetWindowSize(b->window, b->base_w * s, b->base_h * s);
+     SDL_SetWindowPosition(b->window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+ }
+@@ -3131,6 +3337,7 @@ void HostWindow::set_volume(int pct) {
+     if (pct < 0) pct = 0;
+     if (pct > 100) pct = 100;
+     b->volume = pct;
++    save_launcher_value("volume", std::to_string(pct));
+ }
+ 
+ int HostWindow::volume() const {
+@@ -3151,6 +3358,9 @@ void HostWindow::set_linear_filter(bool enabled) {
+         rp_sdl2_reset_sharp(b->presentation);
+     }
+     b->linear_filter = enabled;
++    save_launcher_settings(b->launcher_config_path,
++        {{"linear_filter", enabled ? "1" : "0"},
++         {"sharp_filter", b->sharp_filter ? "1" : "0"}});
+ #if SDL_VERSION_ATLEAST(2, 0, 12)
+     rp_sdl2_set_linear(b->presentation, enabled && !b->integer_scale);
+ #endif
+@@ -3169,9 +3379,9 @@ void HostWindow::set_integer_scale(bool enabled) {
  #endif
      save_presentation_settings(b->launcher_config_path, b->integer_scale, b->scanlines, b->scanline_strength);
  #if !defined(__ANDROID__)
@@ -1335,7 +1485,15 @@ index 55be916..92ea80a 100644
  #endif
  }
  
-@@ -3212,14 +3384,11 @@ void HostWindow::set_resize_driven_view(bool enabled) {
+@@ -3199,6 +3409,7 @@ void HostWindow::set_audio_enabled(bool enabled) {
+     if (!open_ || !impl_) return;
+     auto* b = static_cast<Backend*>(impl_);
+     if (b->audio_dev) SDL_PauseAudioDevice(b->audio_dev, enabled ? 0 : 1);
++    save_launcher_value("audio_enabled", enabled ? "1" : "0");
+ }
+ 
+ bool HostWindow::audio_enabled() const {
+@@ -3212,14 +3423,11 @@ void HostWindow::set_resize_driven_view(bool enabled) {
      auto* b = static_cast<Backend*>(impl_);
      b->resize_driven_view = enabled;
  #if !defined(__ANDROID__)
@@ -1354,7 +1512,7 @@ index 55be916..92ea80a 100644
  }
  
  #if defined(GBARECOMP_RUNTIME_UI)
-@@ -3289,6 +3458,30 @@ void HostWindow::set_touch_config_dir(const char* dir) {
+@@ -3289,6 +3497,30 @@ void HostWindow::set_touch_config_dir(const char* dir) {
          } else if (SDL_strcasecmp(key, "toggle_y") == 0) {
              b->toggle_fy = std::clamp(static_cast<float>(std::atof(val)), 0.0f, 1.0f);
              b->toggle_pos_saved = true;
@@ -1385,7 +1543,7 @@ index 55be916..92ea80a 100644
          }
      });
      ini_scan_section((b->touch_config_dir + "/config.ini").c_str(), "Audio",
-@@ -3340,6 +3533,33 @@ void HostWindow::set_touch_pad_visible(bool visible) {
+@@ -3340,6 +3572,33 @@ void HostWindow::set_touch_pad_visible(bool visible) {
      std::fflush(stderr);
  }
  
@@ -1419,7 +1577,7 @@ index 55be916..92ea80a 100644
  void HostWindow::set_view_margins(std::uint32_t left, std::uint32_t right,
                                    std::uint32_t top, std::uint32_t bottom) {
      if (!open_ || !impl_) return;
-@@ -3370,6 +3590,11 @@ void HostWindow::set_scene_presentation(bool anchor_top, bool black_bars) {
+@@ -3370,6 +3629,11 @@ void HostWindow::set_scene_presentation(bool anchor_top, bool black_bars) {
      if (open_ && impl_) static_cast<Backend*>(impl_)->black_bars = black_bars;
  }
  
@@ -1431,7 +1589,15 @@ index 55be916..92ea80a 100644
  bool HostWindow::wait_for_foreground() {
      if (!open_ || !impl_) return false;
      auto* b = static_cast<Backend*>(impl_);
-@@ -3557,6 +3782,10 @@ HostWindow::Events HostWindow::pump() {
+@@ -3440,6 +3704,7 @@ void HostWindow::set_fps_readout(bool on) {
+     auto* b = static_cast<Backend*>(impl_);
+     if (b->fps_readout == on) return;
+     b->fps_readout = on;
++    save_launcher_value("fps_readout", on ? "1" : "0");
+     b->fps_window_start = 0;
+     b->fps_presents = 0;
+     b->fps_value = 0.0;
+@@ -3557,6 +3822,10 @@ HostWindow::Events HostWindow::pump() {
                  te.in_view = presentation_point_to_logical(
                      b->last_layout, b->base_w, b->base_h, px, py,
                      &te.view_x, &te.view_y);
@@ -1442,7 +1608,7 @@ index 55be916..92ea80a 100644
                  TouchHub::instance().submit(te);
              };
              const PadLayout pad = compute_pad_layout(b);
-@@ -3565,8 +3794,71 @@ HostWindow::Events HostWindow::pump() {
+@@ -3565,8 +3834,71 @@ HostWindow::Events HostWindow::pump() {
                      touch->x = touch->start_x = px;
                      touch->y = touch->start_y = py;
                      const uint16_t buttons =
@@ -1515,7 +1681,7 @@ index 55be916..92ea80a 100644
  #if defined(GBARECOMP_RUNTIME_UI)
                      if (menu_button_available(b) && pad.menu.contains(px, py)) {
                          // This finger belongs to Settings, never to the guest.
-@@ -3593,9 +3885,20 @@ HostWindow::Events HostWindow::pump() {
+@@ -3593,9 +3925,20 @@ HostWindow::Events HostWindow::pump() {
              } else if (auto* touch = find_touch(b, e.tfinger.fingerId)) {
                  touch->x = px;
                  touch->y = py;
@@ -1538,7 +1704,7 @@ index 55be916..92ea80a 100644
                          ? pad_buttons_at(pad, px, py, b->px_per_mm) : 0;
                  } else if (touch->routed) {
                      route(e.type == SDL_FINGERUP ? TouchPhase::Up : TouchPhase::Move);
-@@ -3643,6 +3946,10 @@ HostWindow::Events HostWindow::pump() {
+@@ -3643,6 +3986,10 @@ HostWindow::Events HostWindow::pump() {
              g.start_in_view = presentation_point_to_logical(
                  b->last_layout, b->base_w, b->base_h, g.drawable_x, g.drawable_y,
                  &g.view_x, &g.view_y);
@@ -1549,7 +1715,7 @@ index 55be916..92ea80a 100644
              g.start_view_x = g.view_x;
              g.start_view_y = g.view_y;
              TouchHub::instance().submit_gesture(g);
-@@ -3942,12 +4249,18 @@ void HostWindow::set_touch_config_dir(const char* /*dir*/) {}
+@@ -3942,17 +4289,27 @@ void HostWindow::set_touch_config_dir(const char* /*dir*/) {}
  bool HostWindow::touch_controls_available() const { return false; }
  bool HostWindow::touch_pad_visible() const { return false; }
  void HostWindow::set_touch_pad_visible(bool /*visible*/) {}
@@ -1568,11 +1734,28 @@ index 55be916..92ea80a 100644
  bool HostWindow::wait_for_foreground() { return false; }
  void HostWindow::haptic_pulse(int, float) {}
  void host_haptic_pulse(int, float) {}
+ void host_request_settings_menu() {}
+ void HostWindow::set_fps_readout(bool /*on*/) {}
++void HostWindow::save_launcher_value(const char*, const std::string&) {}
++int HostWindow::saved_launcher_int(const char*, int fallback) const {
++    return fallback;
++}
+ bool HostWindow::fps_readout() const { return false; }
+ bool HostWindow::assist_tools_enabled() const { return true; }
+ int HostWindow::fast_forward_multiplier() const { return 4; }
 diff --git a/src/runtime/host_window.h b/src/runtime/host_window.h
-index 772d61c..66b596a 100644
+index 772d61c..f8516a5 100644
 --- a/src/runtime/host_window.h
 +++ b/src/runtime/host_window.h
-@@ -142,6 +142,11 @@ public:
+@@ -25,6 +25,7 @@
+ 
+ #include <cstddef>
+ #include <cstdint>
++#include <string>
+ #include <vector>
+ #include "gba_high_resolution.h"
+ 
+@@ -142,6 +143,11 @@ public:
      bool touch_controls_available() const;
      bool touch_pad_visible() const;
      void set_touch_pad_visible(bool visible);
@@ -1584,7 +1767,7 @@ index 772d61c..66b596a 100644
      // Logical view margins inside the surface (for touch/overlay mapping).
      void set_view_margins(std::uint32_t left, std::uint32_t right,
                            std::uint32_t top, std::uint32_t bottom);
-@@ -154,6 +159,10 @@ public:
+@@ -154,6 +160,10 @@ public:
      void set_presentation_anchor_top(bool anchor_top);
      // Per-scene framing requested by game consumers; platform black bars stay black.
      void set_scene_presentation(bool anchor_top, bool black_bars);
@@ -1595,11 +1778,33 @@ index 772d61c..66b596a 100644
      // Orientation policy for rotating platforms: 0 landscape, 1 portrait,
      // 2 any. Must be set BEFORE open(); ignored on desktop.
      void set_orientation_policy(int policy) { orientation_policy_ = policy; }
+@@ -167,6 +177,10 @@ public:
+     void haptic_pulse(int duration_ms, float strength);
+ 
+     void set_fps_readout(bool on);      // presents-per-second in the title bar
++    // Persist one [Launcher] key in config.ini (in-game menu choices the
++    // launcher reads back next boot) / read one back at startup.
++    void save_launcher_value(const char* key, const std::string& value);
++    int saved_launcher_int(const char* key, int fallback) const;
+     bool fps_readout() const;
+     bool assist_tools_enabled() const;
+     int  fast_forward_multiplier() const;
 diff --git a/src/runtime/host_window_web.cpp b/src/runtime/host_window_web.cpp
-index cb74b13..bf4753f 100644
+index cb74b13..7e42081 100644
 --- a/src/runtime/host_window_web.cpp
 +++ b/src/runtime/host_window_web.cpp
-@@ -492,6 +492,7 @@ void HostWindow::set_host_overlay(void (*overlay)(HostOverlay*)) { if(impl_) bac
+@@ -446,6 +446,10 @@ void HostWindow::set_linear_filter(bool v){if(impl_)backend(impl_)->shared.contr
+ bool HostWindow::linear_filter()const{return impl_&&backend(impl_)->shared.control.filter.load()==1;}
+ // Browser presentation uses the page's own controls rather than the desktop
+ // launcher/runtime menu. These optional desktop effects are unavailable there.
++void HostWindow::save_launcher_value(const char*, const std::string&) {}
++int HostWindow::saved_launcher_int(const char*, int fallback) const {
++    return fallback;
++}
+ void HostWindow::set_integer_scale(bool) {}
+ bool HostWindow::integer_scale() const { return false; }
+ void HostWindow::set_scanlines(bool, int) {}
+@@ -492,6 +496,7 @@ void HostWindow::set_host_overlay(void (*overlay)(HostOverlay*)) { if(impl_) bac
  float HostWindow::px_per_mm() const { return impl_ ? geometry(*backend(impl_)).px_per_mm : 96.0f/25.4f; }
  void HostWindow::set_presentation_anchor_top(bool anchor_top) { if(impl_) backend(impl_)->shared.control.anchorTop=anchor_top?1:0; }
  void HostWindow::set_scene_presentation(bool anchor_top, bool) { set_presentation_anchor_top(anchor_top); }
@@ -1608,10 +1813,66 @@ index cb74b13..bf4753f 100644
      if(!impl_)return false;
      auto& b=*backend(impl_); auto& c=b.shared.control;
 diff --git a/src/runtime/launcher_seam.h b/src/runtime/launcher_seam.h
-index 28f6bd8..d40fcd7 100644
+index 28f6bd8..767427a 100644
 --- a/src/runtime/launcher_seam.h
 +++ b/src/runtime/launcher_seam.h
-@@ -1050,6 +1050,11 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
+@@ -344,6 +344,13 @@ struct SeamConfig {
+     int  affine_filter = -1;
+     int  screen_kind = 0;      // kScreenTokens index
+     int  volume = 100;
++    int  supersampling = 1;    // presentation supersampling (in-game menu)
++    // In-game menu choices preserved across launcher commits (the seam
++    // rewrites [Launcher], so anything the runtime saves there must be
++    // carried here or it would be dropped on the next launcher boot).
++    int  audio_enabled = 1;
++    int  fps_readout = 0;
++    int  state_slot = 1;
+     int  audio_rate = 48000; // Host output preference; never the guest mixer clock.
+     int player_source = 1;
+     std::string player_guid;
+@@ -451,6 +458,10 @@ inline void seam_config_load(const std::string& path, SeamConfig* c) {
+         else if (key == "affine_filter") c->affine_filter = std::atoi(val.c_str());
+         else if (key == "screen")        c->screen_kind = screen_token_to_index(val);
+         else if (key == "volume")        c->volume = std::atoi(val.c_str());
++        else if (key == "supersampling") c->supersampling = std::atoi(val.c_str());
++        else if (key == "audio_enabled") c->audio_enabled = std::atoi(val.c_str()) != 0;
++        else if (key == "fps_readout")   c->fps_readout = std::atoi(val.c_str()) != 0;
++        else if (key == "state_slot")    c->state_slot = std::atoi(val.c_str());
+         else if (key == "player_source") c->player_source=std::clamp(std::atoi(val.c_str()),0,2);
+         else if (key == "player_guid") c->player_guid=val;
+         else if (key == "skip_launcher") c->skip_launcher = std::atoi(val.c_str());
+@@ -474,6 +485,8 @@ inline void seam_config_load(const std::string& path, SeamConfig* c) {
+     if (c->scale > 8) c->scale = 8;
+     if (c->volume < 0) c->volume = 0;
+     if (c->volume > 100) c->volume = 100;
++    if (c->supersampling < 1) c->supersampling = 1;
++    if (c->supersampling > 8) c->supersampling = 8;
+     if (c->screen_kind < 0 || c->screen_kind > 4) c->screen_kind = 0;
+     // Tri-state: 0 off, 1 borderless, 2 exclusive. Guard against a hand-
+     // edited/garbage config.ini value; do NOT collapse to a bool here.
+@@ -527,6 +540,10 @@ inline void seam_config_save(const std::string& path, const SeamConfig& c) {
+     f << "affine_filter = " << c.affine_filter << "\n";
+     f << "screen = " << kScreenTokens[c.screen_kind] << "\n";
+     f << "volume = " << c.volume << "\n";
++    f << "supersampling = " << c.supersampling << "\n";
++    f << "audio_enabled = " << c.audio_enabled << "\n";
++    f << "fps_readout = " << c.fps_readout << "\n";
++    f << "state_slot = " << c.state_slot << "\n";
+     f << "player_source = " << c.player_source << "\n";
+     f << "player_guid = " << c.player_guid << "\n";
+     f << "skip_launcher = " << c.skip_launcher << "\n";
+@@ -653,6 +670,10 @@ inline void seam_append_setting_args(std::vector<std::string>& args,
+     args.push_back(std::to_string(c.scale));
+     args.push_back("--volume");
+     args.push_back(std::to_string(c.volume));
++    if (opts.presentation_supersampling_only && c.supersampling > 1) {
++        args.push_back("--internal-resolution");
++        args.push_back(std::to_string(c.supersampling));
++    }
+     args.push_back("--audio-rate");
+     args.push_back(std::to_string(c.audio_rate));
+     args.push_back("--linear-filter");
+@@ -1050,6 +1071,11 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
  #if defined(GBARECOMP_ENABLE_MODS)
      gi.mods = mod_provider;
  #endif
@@ -1635,11 +1896,99 @@ index 3347d3d..a7cc406 100644
      X(gba::g_ws_obj_native_clip) X(gba::g_ws_obj_margin_provider) X(gba::g_ws_obj_x_period_provider) \
      X(gba::g_ws_obj_window_x_provider) \
      X(g_ws_extra) X(g_ws_extra_left) X(g_ws_extra_right) X(g_ws_view_width)
+diff --git a/src/runtime/presentation_settings.h b/src/runtime/presentation_settings.h
+index e9b043e..9f667ad 100644
+--- a/src/runtime/presentation_settings.h
++++ b/src/runtime/presentation_settings.h
+@@ -2,15 +2,19 @@
+ 
+ #include <fstream>
+ #include <string>
++#include <utility>
+ #include <vector>
+ 
+ namespace gbarecomp {
+ 
+-// Update only the three presentation choices. Preserve controller bindings,
+-// save paths and every other launcher's setting in the same INI file.
+-inline void save_presentation_settings(const std::string& path, bool integer_scale,
+-                                       bool scanlines, int strength) {
+-    if (path.empty()) return;
++// Surgically update [Launcher] keys in config.ini, preserving every other
++// section and key (controller bindings, save paths, title settings...).
++// Used by in-game menu setters so a choice made in game is the same one
++// the launcher reads back on the next boot.
++inline void save_launcher_settings(
++    const std::string& path,
++    const std::vector<std::pair<std::string, std::string>>& entries) {
++    if (path.empty() || entries.empty()) return;
+     std::vector<std::string> lines;
+     std::ifstream input(path);
+     std::string line;
+@@ -20,12 +24,15 @@ inline void save_presentation_settings(const std::string& path, bool integer_sca
+         const auto start = line.find_first_not_of(" \t");
+         if (start != std::string::npos && line[start] == '[')
+             launcher = line.compare(start, 10, "[Launcher]") == 0;
+-        if (launcher && start != std::string::npos) {
++        if (launcher && start != std::string::npos && line[start] != '[') {
+             const auto eq = line.find('=', start);
+             if (eq != std::string::npos) {
+                 const auto end = line.find_last_not_of(" \t", eq - 1);
+                 const auto key = line.substr(start, end - start + 1);
+-                if (key == "integer_scale" || key == "scanlines" || key == "scanline_strength") continue;
++                bool owned = false;
++                for (const auto& e : entries)
++                    if (key == e.first) owned = true;
++                if (owned) continue;
+             }
+         }
+         lines.push_back(line);
+@@ -37,15 +44,26 @@ inline void save_presentation_settings(const std::string& path, bool integer_sca
+     for (const auto& kept : lines) {
+         output << kept << '\n';
+         const auto start = kept.find_first_not_of(" \t");
+-        if (!inserted && start != std::string::npos && kept.compare(start, 10, "[Launcher]") == 0) {
+-            output << "integer_scale = " << integer_scale << "\nscanlines = " << scanlines
+-                   << "\nscanline_strength = " << strength << '\n';
++        if (!inserted && start != std::string::npos &&
++            kept.compare(start, 10, "[Launcher]") == 0) {
++            for (const auto& e : entries)
++                output << e.first << " = " << e.second << '\n';
+             inserted = true;
+         }
+     }
+-    if (!inserted)
+-        output << "\n[Launcher]\ninteger_scale = " << integer_scale << "\nscanlines = " << scanlines
+-               << "\nscanline_strength = " << strength << '\n';
++    if (!inserted) {
++        output << "\n[Launcher]\n";
++        for (const auto& e : entries)
++            output << e.first << " = " << e.second << '\n';
++    }
++}
++
++inline void save_presentation_settings(const std::string& path, bool integer_scale,
++                                       bool scanlines, int strength) {
++    save_launcher_settings(path,
++        {{"integer_scale", integer_scale ? "1" : "0"},
++         {"scanlines", scanlines ? "1" : "0"},
++         {"scanline_strength", std::to_string(strength)}});
+ }
+ 
+ } // namespace gbarecomp
 diff --git a/src/runtime/runtime.cpp b/src/runtime/runtime.cpp
-index c166c21..ee73742 100644
+index c166c21..085974e 100644
 --- a/src/runtime/runtime.cpp
 +++ b/src/runtime/runtime.cpp
-@@ -292,6 +292,7 @@ struct RuntimeUiContext {
+@@ -215,6 +215,7 @@ struct Args {
+     // --fullscreen=<0|1|2> selects explicitly.
+     int fullscreen = 0;
+     int  volume = 100;            // --volume 0..100: pushed-sample gain
++    bool volume_set = false;
+     int audio_rate = 65536;       // Preferred host rate; source PCM retains its true rate.
+     bool linear_filter = false;   // --linear-filter 1: linear texture scaling
+     bool integer_scale = false;
+@@ -292,6 +293,7 @@ struct RuntimeUiContext {
      RecompRuntimeUi* ui = nullptr;
      float* gyro_sensitivity = nullptr;
      int* internal_resolution = nullptr;
@@ -1647,7 +1996,7 @@ index c166c21..ee73742 100644
      int view_mode = RECOMP_RUNTIME_UI_VIEW_NATIVE;
      bool view_mode_dirty = false;
      // Menu-driven state slots, drained by the main loop alongside the
-@@ -329,6 +330,10 @@ int runtime_ui_get(void* opaque, const RecompRuntimeUiItem* item, int* out) {
+@@ -329,6 +331,10 @@ int runtime_ui_get(void* opaque, const RecompRuntimeUiItem* item, int* out) {
      else if (std::strcmp(item->key, GBARECOMP_UI_KEY_FPS) == 0) *out = c->window->fps_readout();
      else if (std::strcmp(item->key, kTouchControlsUiKey) == 0)
          return touch_controls_ui_get(c->window, out);
@@ -1658,16 +2007,31 @@ index c166c21..ee73742 100644
      else if (std::strcmp(item->key, GBARECOMP_UI_KEY_AUDIO_ENHANCED) == 0 && c->audio)
          *out = c->audio->shadow_enabled();
      else if (std::strcmp(item->key, GBARECOMP_UI_KEY_ASSIST_ENABLED) == 0)
-@@ -358,7 +363,7 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
+@@ -357,8 +363,11 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
+     else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_VIEW_MODE) == 0) {
          c->view_mode = value;
          c->view_mode_dirty = true;
-     } else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_RESOLUTION_SCALE) == 0 && c->internal_resolution)
+-    } else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_RESOLUTION_SCALE) == 0 && c->internal_resolution)
 -        *c->internal_resolution = std::clamp(value, 1, int(gba::GbaHighResolutionFrame::kMaxScale));
++    } else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_RESOLUTION_SCALE) == 0 && c->internal_resolution) {
 +        *c->internal_resolution = std::clamp(value, 1, c->max_resolution_scale);
++        c->window->save_launcher_value(
++            "supersampling", std::to_string(*c->internal_resolution));
++    }
      else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_LINEAR_FILTER) == 0)
          c->window->set_linear_filter(value != 0);
      else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_INTEGER_SCALE) == 0)
-@@ -377,6 +382,10 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
+@@ -371,12 +380,19 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
+         c->window->set_audio_enabled(value != 0);
+     else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_VOLUME) == 0)
+         c->window->set_volume(value);
+-    else if (std::strcmp(item->key, GBARECOMP_UI_KEY_STATE_SLOT) == 0)
++    else if (std::strcmp(item->key, GBARECOMP_UI_KEY_STATE_SLOT) == 0) {
+         c->state_slot = std::clamp(value, 1, c->state_slot_count);
++        c->window->save_launcher_value("state_slot",
++                                       std::to_string(c->state_slot));
++    }
+     else if (std::strcmp(item->key, GBARECOMP_UI_KEY_FPS) == 0)
          c->window->set_fps_readout(value != 0);
      else if (std::strcmp(item->key, kTouchControlsUiKey) == 0)
          return touch_controls_ui_set(c->window, value);
@@ -1678,7 +2042,35 @@ index c166c21..ee73742 100644
      else if (std::strcmp(item->key, GBARECOMP_UI_KEY_AUDIO_ENHANCED) == 0 && c->audio) {
          runtime_mmio_catch_up();
          c->audio->set_shadow_enabled(value != 0);
-@@ -438,6 +447,11 @@ int runtime_ui_action(void* opaque, const RecompRuntimeUiItem* item) {
+@@ -386,16 +402,25 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
+     else if (std::strcmp(item->key, GBARECOMP_UI_KEY_ASSIST_ENABLED) == 0) {
+         c->assist_tools_enabled = value != 0;
+         if (!c->assist_tools_enabled) c->fast_forward_latched = false;
++        c->window->save_launcher_value(
++            "assist_tools", c->assist_tools_enabled ? "1" : "0");
+     } else if (std::strcmp(item->key, GBARECOMP_UI_KEY_FAST_FORWARD) == 0)
+         c->fast_forward_latched = value != 0;
+     else if (std::strcmp(item->key,
+-                         GBARECOMP_UI_KEY_FAST_FORWARD_SPEED) == 0)
++                         GBARECOMP_UI_KEY_FAST_FORWARD_SPEED) == 0) {
+         c->fast_forward_multiplier = std::clamp(value, 2, 10);
++        c->window->save_launcher_value(
++            "assist_fast_forward_multiplier",
++            std::to_string(c->fast_forward_multiplier));
++    }
+ #if defined(RECOMP_RUNTIME_UI_KEY_GYRO_SENSITIVITY)
+     else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_GYRO_SENSITIVITY) == 0 &&
+-             c->gyro_sensitivity)
++             c->gyro_sensitivity) {
+         *c->gyro_sensitivity =
+             std::clamp(static_cast<float>(value) / 100.0f, 0.25f, 4.0f);
++        c->window->save_launcher_value(
++            "gyro_sensitivity", std::to_string(*c->gyro_sensitivity));
++    }
+ #endif
+     else if (c->opts && c->opts->ui_set) return c->opts->ui_set(item->key, value);
+     else return 0;
+@@ -438,6 +463,11 @@ int runtime_ui_action(void* opaque, const RecompRuntimeUiItem* item) {
          recomp_runtime_ui_close(c->ui);
          return 1;
      }
@@ -1690,7 +2082,15 @@ index c166c21..ee73742 100644
      if (c->opts && c->opts->ui_action) return c->opts->ui_action(item->key);
      return 0;
  }
-@@ -1849,11 +1863,28 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -1174,6 +1204,7 @@ bool parse_cli(int argc, char** argv, Args* args, std::string* err) {
+         if (s == "--volume") {
+             const char* v = need_value("--volume");
+             if (!v) return false;
++            args->volume_set = true;
+             if (!parse_int(v, &args->volume) || args->volume < 0 || args->volume > 100) {
+                 if (err) *err = "invalid --volume value (expected 0..100)";
+                 return false;
+@@ -1849,11 +1880,28 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
  #if defined(GBARECOMP_DEFERRED_HD_EXPERIMENT) && !defined(GBARECOMP_GPU_HD_EXPERIMENT)
      ppu.set_deferred_hd_rendering(true);
  #endif
@@ -1721,7 +2121,7 @@ index c166c21..ee73742 100644
      if (bios.loaded()) bus.set_bios(&bios);
      else bus.enable_native_bios();
      bus.request_audio_shadow(args.audio_shadow);  // [audio].shadow default; env can override
-@@ -2003,8 +2034,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -2003,8 +2051,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
  #if defined(GBARECOMP_RUNTIME_UI)
      RuntimeUiContext runtime_ui_context;
      runtime_ui_context.opts = &opts;
@@ -1736,7 +2136,7 @@ index c166c21..ee73742 100644
      runtime_ui_context.view_mode = resize_view_enabled
          ? RECOMP_RUNTIME_UI_VIEW_ADAPTIVE
          : args.view_width > 240 ? RECOMP_RUNTIME_UI_VIEW_FIXED_16_9
-@@ -3427,7 +3463,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -3427,7 +3480,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
  #endif
  #endif
      auto present_live_frame = [&]() {
@@ -1746,7 +2146,7 @@ index c166c21..ee73742 100644
  #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
          sync_native_draw();
          if (auto frame=ppu.native_draw_frame()) {
-@@ -3574,6 +3611,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -3574,6 +3628,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
          RunOptions::PresentationRequest request;
          if (opts.presentation_request) opts.presentation_request(&request);
          win.set_scene_presentation(request.anchor_top, request.black_bars);
@@ -1754,7 +2154,42 @@ index c166c21..ee73742 100644
          if (!resize_view_enabled) return false;
          int drawable_w = 0;
          int drawable_h = 0;
-@@ -3824,7 +3862,25 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -3701,6 +3756,18 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+                                   opts.assist_fast_forward_multiplier_default,
+                                   opts.launcher_config_filename,
+                                   opts.launcher_keybinds_filename);
++            // In-game menu choices persisted under [Launcher].
++            runtime_ui_context.state_slot = std::clamp(
++                win.saved_launcher_int("state_slot", 1), 1,
++                runtime_ui_context.state_slot_count);
++            runtime_ui_context.assist_tools_enabled =
++                win.saved_launcher_int(
++                    "assist_tools",
++                    opts.assist_tools_enabled_by_default ? 1 : 0) != 0;
++            runtime_ui_context.fast_forward_multiplier = std::clamp(
++                win.saved_launcher_int(
++                    "assist_fast_forward_multiplier",
++                    opts.assist_fast_forward_multiplier_default), 2, 10);
+             win.configure_touch(opts.input_frame != nullptr,
+                                 opts.touch_gesture_claims,
+                                 opts.touch_pad_default, args.touch_emulation);
+@@ -3776,8 +3843,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+                          observe_port);
+         }
+         if (args.fullscreen) win.set_fullscreen(args.fullscreen);
+-        win.set_volume(args.volume);
+-        win.set_fps_readout(opts.show_fps_by_default);
++        // Saved in-game choices win over built-in defaults: only apply
++        // the CLI/launcher volume when one was actually passed, and the
++        // FPS-readout default only when the player never chose.
++        if (args.volume_set) win.set_volume(args.volume);
++        else win.set_volume(win.saved_launcher_int("volume", args.volume));
++        if (win.saved_launcher_int("fps_readout", -1) < 0)
++            win.set_fps_readout(opts.show_fps_by_default);
+ #if defined(GBARECOMP_RUNTIME_UI)
+         runtime_ui_context.window = &win;
+         runtime_ui_context.audio = &bus.audio();
+@@ -3824,7 +3896,25 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
          runtime_ui_config.menu.callbacks.get_text = runtime_ui_get_text;
          runtime_ui_config.menu.callbacks.set_text = runtime_ui_set_text;
  #endif
@@ -1781,7 +2216,7 @@ index c166c21..ee73742 100644
              static const char* const resolution_choices[] = {
                  "1x", "2x", "3x", "4x",
                  "5x (experimental)", "6x (experimental)", "7x (experimental)",
-@@ -4001,8 +4057,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -4001,8 +4091,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
              runtime_ui_extras.push_back(enhanced_item);
          }
  
@@ -1795,6 +2230,36 @@ index c166c21..ee73742 100644
  
          RecompRuntimeUiItem fps_item{};
          fps_item.key         = GBARECOMP_UI_KEY_FPS;
+@@ -5061,9 +5155,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+ #endif
+                 }
+                 if (phase_active) fp_t1 = FramePhaseRing::now_ns();
++                // Audio first: this frame's samples are already
++                // produced; pushing them before presentation waits
++                // keeps the audio bridge fed on a steady rhythm.
++                drain_host_audio();
+                 if (present_frame) present_live_frame();
+                 if (phase_active) fp_t2 = FramePhaseRing::now_ns();
+-                drain_host_audio();
+                 // Windowed present-in-place stays inside one step_once() for
+                 // the whole session, so the outer loop's auto-flush never runs.
+                 maybe_flush_battery(frame);
+@@ -5512,6 +5609,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+ #endif
+                 }
+                 if (phase_active) fp_t1 = FramePhaseRing::now_ns();
++                drain_host_audio();  // audio before presentation waits
+                 if (present_frame) present_live_frame();
+                 // Framedump (capture runs only) is attributed to present_us.
+                 if (framedump_dir && frame >= framedump_start &&
+@@ -5524,7 +5622,6 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+                     if (++framedump_written >= framedump_max) host_quit = true;
+                 }
+                 if (phase_active) fp_t2 = FramePhaseRing::now_ns();
+-                drain_host_audio();
+                 if (phase_active) fp_t3 = FramePhaseRing::now_ns();
+                 pump_mid_frame = repeated_boundary;
+                 pump_host_input();
 diff --git a/src/runtime/runtime.h b/src/runtime/runtime.h
 index 0539619..d4a7520 100644
 --- a/src/runtime/runtime.h

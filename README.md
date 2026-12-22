@@ -1,4 +1,4 @@
-# VRally3Recomp v1.0.3
+# VRally3Recomp v1.0.4
 
 Puerto nativo (recompilación estática) de **V-Rally 3 (GBA, Europa, AVRP)**
 para Android, Windows y Linux, mantenido por
@@ -31,9 +31,60 @@ Copia soportada (única verificada):
 Otras revisiones/regiones no están verificadas y probablemente fallen la
 verificación de hash o la cobertura de funciones.
 
-## Que paso con la 1.0.0 y 1.0.2?
+## Cambios en v1.0.4
 
-Basicamente se descartaron debido a todos los errores ocasionados en esas versiones xd
+Correcciones de widescreen sobre v1.0.3, sin tocar el renderizado de
+escena/sprites de v1.0.1:
+
+- **HUD identificado por firma, no por hueco OAM**: los huecos se
+  multiplexan según la vista (en cockpit el HUD empieza un hueco antes,
+  el vidrio roto cae en el hueco que antes se desplazaba y la flecha
+  cambia de hueco y de fila). Ahora se reconocen las piezas del HUD
+  superior por posición, forma y paleta.
+- **Flecha de dirección fija y arriba al cambiar de vista**: en tercera
+  persona se dibuja a y=32 y en primera a y=16; en widescreen se fija
+  cerca de la línea superior del HUD, entre BEST TIME y el cronómetro,
+  en la misma fila en ambas vistas y sin tapar la carretera.
+- **Opción Direction arrows (Display, activada por defecto)**: apágala
+  para ocultar solo la flecha de dirección, en widescreen y en 3:2,
+  primera y tercera persona. El resto del HUD no cambia. Se guarda en
+  `config.ini` (`[VRally3] direction_arrows`).
+- **Optimización conservadora de la capa HD**: en widescreen ya no se
+  rasteriza la banda superior recortada que nunca se presenta, la
+  paleta se convierte una vez por frame y se reutilizan los buffers de
+  ordenación. Misma imagen, menos trabajo por frame, sobre todo en
+  tercera persona donde la capa cubre más pantalla.
+- **Vidrio roto en su sitio**: ya no se arrastra 25 filas hacia abajo
+  sobre el salpicadero en cockpit widescreen.
+- **Fondo cielo/montañas recolocado en widescreen**: el fondo se baja
+  8 filas para cerrar la banda pálida que quedaba en el centro entre
+  la silueta de montañas y el terreno.
+- **Cronómetro completo en cockpit**: la primera pieza del tiempo ya
+  no queda recortada por la banda 16:9.
+- **HUD completo también en resolución nativa widescreen**: las piezas
+  recolocadas del HUD superior (BEST TIME, cronómetro, POS, daño) se
+  prueban por fila en su posición recolocada, no en la original; antes
+  se perdían a escala nativa aunque con z-buffer se veían.
+- **Toda la configuración se guarda**: además de las opciones del
+  título (widescreen, flechas, z-buffer, suavizado de texturas), el
+  menú en juego persiste fullscreen, escala de ventana,
+  supersampling, filtro lineal/Sharp, volumen, silencio, monitor de
+  FPS, slot de estado, assist y velocidad de fast-forward en
+  `config.ini [Launcher]`, las mismas claves que lee el launcher.
+- **Opción Texture smoothing (Display, Off por defecto)**: suavizado
+  de texturas estilo emulador para la capa 3D del z-buffer: Off
+  (imagen exacta), Bilinear o Soft (núcleo más ancho). HUD, menús y
+  texto nunca se suavizan. Necesita z-buffer por encima de Off y es
+  exigente: cada usuario decide si le compensa.
+- **Audio con más colchón**: las muestras de cada frame se entregan
+  antes de presentar y el colchón del puente de audio sube de 60 a
+  110 ms, para que un frenón de presentación no se oiga trabado.
+- **60 fps fijos, sin sistema dinámico**: se probaron FPS dinámicos
+  30–144 con interpolación y descarte adaptativo, pero parpadeaban y
+  estrangulaban presentaciones; se retiraron. Presentación fija de un
+  frame por frame del juego a 59,7275 Hz, resolución e interfaz
+  fijas como las elijas.
+- Android versionCode 17 / versionName 1.0.4.
 
 ## Cambios en v1.0.3
 
@@ -81,7 +132,7 @@ borde del coche, velocidad y cadencia de presentación del juego.
 - Android instala encima de v1.0 (versionCode 14, misma clave),
   conservando copia importada y guardado.
 
-## Características (v1.0.3)
+## Características (v1.0.4)
 
 - Juego completo recorrible en host: idiomas, crear/cargar partida, opciones,
   V-Rally Mode, Time Trial y V-Rally Cross hasta carrera, pausa, garaje,
