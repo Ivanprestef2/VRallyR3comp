@@ -19,7 +19,7 @@ propio GBARecomp en el commit de arriba.
 ## Cambios
 
 - `gbarecomp-vrally3.patch` — contra el commit de GBARecomp indicado
-  (20 archivos, +1248/−141). Incluye, entre otros:
+  (21 archivos, +1435/−170). Incluye, entre otros:
   - variantes `code_copy` que comparten dirección RAM (IRQ de menús/carrera,
     mixer) coexistiendo verificadas por bytes (`ram_templates.cpp`);
   - puente intérprete: continuación IRQ y retorno de interrupción sin fugar
@@ -35,6 +35,14 @@ propio GBARecomp en el commit de arriba.
   - HUD de presentación reubicado por el proveedor Y (widescreen) dibujado
     al frente y opaco (`gba_ppu.cpp`, `gba_native_cpu.cpp`), para que no
     quede oculto tras la capa bitmap en su nueva fila;
+  - persistencia en `config.ini [Launcher]` de las opciones del menú
+    en juego (fullscreen, escala, supersampling, filtros, volumen,
+    silencio, monitor FPS, slot, assist) en las claves que lee el
+    launcher, audio entregado antes de presentar con colchón de
+    110 ms, y HUD widescreen recolocado probado por fila en su
+    posición nueva para que también se vea a resolución nativa;
+    presentación fija de un frame por frame del juego a 59,7275 Hz,
+    sin FPS dinámicos, interpolación ni VSync configurable;
   - presentación de escritorio v1.0.1: ventana redimensionable, destino
     centrado con aspecto desde el tamaño vivo (sin logical size en
     escritorio), menú Display usable a 480p, marcador de sesión en
