@@ -1,4 +1,4 @@
-# VRally3Recomp v1.0.4
+# VRally3Recomp v1.0.5
 
 Puerto nativo (recompilación estática) de **V-Rally 3 (GBA, Europa, AVRP)**
 para Android, Windows y Linux, mantenido por
@@ -30,6 +30,86 @@ Copia soportada (única verificada):
 
 Otras revisiones/regiones no están verificadas y probablemente fallen la
 verificación de hash o la cobertura de funciones.
+
+## Cambios en v1.0.5
+
+Versión de empaquetado y verificación sobre v1.0.4, sin tocar el
+renderizado de escena/sprites ni reintroducir FPS dinámicos (presentación
+fija a 59,7275 Hz; widescreen solo en carrera, menús y pausa fieles 3:2):
+
+- **Linux AppImage x86-64**: además del tar.gz, se publica
+  `VRally3Recomp-v1.0.5-linux-x86_64.AppImage` (formato que pide
+  RecompLauncher: se desempaqueta y se juega desde la carpeta extraída).
+  Lleva SDL2 2.32.10 completo (video/OpenGL-GLX, audio, joystick) y las
+  librerías de fuentes junto al ejecutable en `lib/`; el tar.gz lleva el
+  mismo contenido.
+- **`recomplauncher.json` en la raíz de los paquetes binarios** de Windows
+  y Linux/AppImage, junto al ejecutable (antes solo constaba en el repo).
+  Corregido el campo `repo` a `Ivanprestef2/VRallyR3comp`.
+- **Verificación host completa de esta build** con la copia europea:
+  idiomas, crear/cargar partida, opciones y subopciones, V-Rally Mode
+  (especial, clasificación especial/rally/campeonato/final y siguiente
+  campeonato), pausa/salir, garaje, licencias, turbos, pantallas link,
+  Time Trial y V-Rally Cross hasta carrera, todo 100 % nativo sin misses
+  del puente intérprete. Además el autopiloto host completó una vuelta
+  entera de Time Trial conduciendo (cruce de meta y siguiente vuelta sin
+  negro; 1 miss bridged x1 en la transición). El fin de V-Rally Cross
+  conduciendo (llegó a LAP 2/3) y el link real siguen sin verificar.
+- **Exportar e importar guardados**: tarjeta «Saved game» en el launcher
+  Android (IMPORT SAVE… con selector de archivos del sistema y
+  EXPORT SAVE… directo a `Download/VRally3Recomp/vrally3_eu.sav`) y
+  sección «Saved game» en el
+  launcher de PC (Choose Save / Export Save...). Solo se acepta el
+  guardado EEPROM crudo de exactamente 512 B; otro tamaño se rechaza sin
+  tocar la partida actual, e importar conserva la anterior como respaldo
+  exportable (Android) / `.bak` (PC). Así la partida sobrevive a
+  desinstalar, cambiar de teléfono o de plataforma.
+- **Respaldo automático fechado** antes de importar un guardado
+  (Android: `roms/backups/vrally3_eu-AAAAMMDD-HHMMSS.sav`, conserva 5 y
+  se restaura con RESTORE LATEST BACKUP…; PC: `<guardado>.bak-AAAAMMDD-HHMMSS`
+  junto al guardado, restaurable importándolo de nuevo).
+- **Captura de pantalla PNG**: PrintScreen o F12 en PC, o «Take
+  screenshot (PNG)» en el menú Display en juego (también Android); guarda
+  en la carpeta `screenshots/` junto a los datos/config y avisa en pantalla.
+- **Botón táctil de captura** (Android, activado por defecto): botón
+  cámara en pantalla que guarda el PNG igual que «Take screenshot», con
+  el mismo aviso y en la misma galería. Se activa/desactiva en el menú
+  en juego, Input → «Screenshot touch button», se guarda en
+  `config.ini [Touch]` y se puede arrastrar como los demás controles en
+  «Edit touch layout» (ahí no captura; RESET lo devuelve a su sitio).
+  Sigue el tamaño/opacidad de los controles táctiles y no aparece en la
+  captura que toma.
+- **Galería de capturas**: «Screenshots gallery» en el menú Display en
+  juego (Android y PC, el mismo menú) lista las capturas tomadas, de la
+  más nueva a la más antigua, con miniatura, nombre y fecha. Desde ahí se
+  puede ver cada captura en grande, exportarla a Descargas (Android:
+  `Download/VRally3Recomp/` vía MediaStore, sin permiso de almacenamiento;
+  PC: tu carpeta Descargas, respetando la localizada en Linux) o borrarla
+  con confirmación.
+- **Contador FPS opcional** (apagado por defecto): menú Display en juego
+  o tecla F; muestra FPS y la **resolución de renderizado del juego**
+  (`render 240x160` nativo, `render 240x135` en widescreen, `render
+  960x640` con z-buffer/supersampling 4x), nunca el tamaño de la ventana
+  o pantalla, y se guarda en `config.ini`.
+- **Trofeos locales** (sin servidor, en `config.ini`, visibles en el menú
+  Trophies en juego, con aviso al desbloquear): primera carrera,
+  terminar una carrera, 10 minutos conduciendo y foto/captura. Ganar
+  rally/campeonato, licencias y victorias Time Trial/Cross no se pueden
+  distinguir de forma fiable desde el host, así que no se reclaman.
+- **Multijugador WiFi/LAN cruzado Android/Linux/Windows: descartado en
+  v1.0.5.** El framework tiene netplay de cable (salas LAN/IP directa),
+  pero este título no lo declara, el runner exige BIOS retail verificada
+  (el port es sin BIOS), falta regenerar cobertura serial y los hooks
+  widescreen/z-buffer rompen el determinismo que exige. Sin las tres
+  plataformas cruzadas no se deja a medias; las pantallas link sin
+  conectar sí están verificadas.
+- Android versionCode 18 / versionName 1.0.5. **Ojo con la firma**: la
+  v1.0.4 pública salió firmada con una clave debug y la v1.0.5 pasa a la
+  clave de release persistida, así que **no instala encima de la
+  v1.0.4**: hay que desinstalarla una vez (se pierde la copia importada y
+  el guardado de esa instalación) e instalar la v1.0.5 limpia. Desde la
+  v1.0.5 en adelante las actualizaciones instalan encima conservando
+  copia y guardado, y el export/import protege la partida en adelante.
 
 ## Cambios en v1.0.4
 
@@ -132,7 +212,7 @@ borde del coche, velocidad y cadencia de presentación del juego.
 - Android instala encima de v1.0 (versionCode 14, misma clave),
   conservando copia importada y guardado.
 
-## Características (v1.0.4)
+## Características (v1.0.5)
 
 - Juego completo recorrible en host: idiomas, crear/cargar partida, opciones,
   V-Rally Mode, Time Trial y V-Rally Cross hasta carrera, pausa, garaje,
@@ -168,9 +248,11 @@ borde del coche, velocidad y cadencia de presentación del juego.
   todos los dispositivos: 2x es lo seguro, 4x probable, 8x experimental.
   En host (carrera, 1800 frames): Off 282.6 / 1x 275.2 / 2x 121.9 /
   4x 72.9 / 8x 29.6 guest FPS.
-- No verificado conduciendo hasta el final: Time Trial y V-Rally Cross
-  (sus pantallas de resultados/clasificación sí están cubiertas por barrido
-  del guion de pantallas) y el multijugador con link cable real.
+- No verificado conduciendo hasta el final: V-Rally Cross (autopiloto
+  host llegó a LAP 2/3, POS 4/4, sin misses; sus pantallas de
+  clasificación/turbos/licencias sí están cubiertas por barrido del guion
+  de pantallas) y el multijugador con link cable real. Time Trial sí se
+  completó conduciendo en host en v1.0.5 (vuelta entera y siguiente).
 - Android: solo `arm64-v8a`, minSdk 28. Las tres plataformas usan la ruta
   legacy de presentación, que es la que compone la capa HD del z-buffer.
 - Los sprites de escena (árboles, espectadores, carteles) son billboards

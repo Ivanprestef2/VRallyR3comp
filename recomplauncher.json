@@ -2,7 +2,7 @@
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
   "name": "VRally3Recomp",
-  "repo": "Ivanprestef2/VRally3Recomp",
+  "repo": "Ivanprestef2/VRallyR3comp",
   "inputs": [
     {
       "id": "game",

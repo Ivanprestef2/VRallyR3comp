@@ -1,8 +1,116 @@
 diff --git a/src/common/backends/imgui/launcher_imgui.cpp b/src/common/backends/imgui/launcher_imgui.cpp
-index d6eaaef..287fc5c 100644
+index d6eaaef..aa6bca3 100644
 --- a/src/common/backends/imgui/launcher_imgui.cpp
 +++ b/src/common/backends/imgui/launcher_imgui.cpp
-@@ -7893,6 +7893,93 @@ void draw_assist_tools(LauncherModel* m, const LauncherTheme& th) {
+@@ -3026,12 +3026,67 @@ static void request_save_import_picker(LauncherModel* m, int source, bool builti
+     else ui_pick(m, std::move(request));
+ }
+ 
++/* Saved-game export (PC twin of the Android setup "EXPORT SAVE..." card):
++ * copy the raw native save to a file the player chooses, exact-size
++ * validated first so a truncated/container file is never exported as if
++ * it were the real save. Import above already replaces atomically and
++ * keeps a .bak of the previous save. */
++static char g_save_export_status[512] = "";
++static void request_save_export_picker(LauncherModel* m) {
++    const char* path = launcher_model_native_save_path(m);
++    if (!path || !path[0]) {
++        std::snprintf(g_save_export_status, sizeof(g_save_export_status),
++                      "%s", "No saved game yet: play once, then export.");
++        return;
++    }
++    const long size = launcher_native_save_size(path);
++    if (size <= 0 || (m->native_save_bytes && (size_t)size != m->native_save_bytes)) {
++        std::snprintf(g_save_export_status, sizeof(g_save_export_status),
++                      "No saved game to export yet (%ld bytes found).", size);
++        return;
++    }
++    const std::string src = path;
++    PickRequest request;
++    request.mode = PickMode::SaveFile;
++    request.title = "Export saved game";
++    request.patterns = {"*.sav"};
++    request.description = "Raw saved game (.sav)";
++    request.start_path = src;  // suggests the save's own name, e.g. vrally3_eu.sav
++    request.on_pick = [src](const char* dest) {
++        if (!dest || !dest[0]) return;
++        if (src == dest) {
++            std::snprintf(g_save_export_status, sizeof(g_save_export_status),
++                          "%s", "That file is already the current save.");
++            return;
++        }
++        FILE* in = std::fopen(src.c_str(), "rb");
++        FILE* out = in ? std::fopen(dest, "wb") : nullptr;
++        bool ok = in && out;
++        if (ok) {
++            char buf[8192]; size_t n;
++            while ((n = std::fread(buf, 1, sizeof(buf), in)) > 0)
++                if (std::fwrite(buf, 1, n, out) != n) { ok = false; break; }
++            if (std::ferror(in)) ok = false;
++        }
++        if (in) std::fclose(in);
++        if (out && std::fclose(out) != 0) ok = false;
++        std::snprintf(g_save_export_status, sizeof(g_save_export_status),
++                      ok ? "Saved game exported to %s"
++                         : "Could not export the saved game to %s", dest);
++    };
++    ui_pick(m, std::move(request));
++}
++
+ static bool draw_save_import(LauncherModel* m, const LauncherTheme& th, int source, float width) {
+     RecompLauncherCSaveImportPreview preview{};
+     if (!launcher_model_save_import_get(m, source, &preview)) return false;
+     const float import_top = ImGui::GetCursorPosY();
+     ImGui::PushID("native_save_import");
+     ImGui::Separator();
++    ImGui::TextColored(col(th.text), "%s", "Saved game");
++    ImGui::TextColored(col(th.text_muted), "%s",
++        "Import or export a raw .sav file so progress is never lost. "
++        "Import replaces the current save and keeps it as a backup.");
+     const LngColor filename_colour = preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_INVALID ? th.warn :
+         preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_DONE ? th.good : th.text_muted;
+     ImGui::TextColored(col(filename_colour), "%s", preview.path[0] ? rui_basename(preview.path) : "No file selected");
+@@ -3050,7 +3105,11 @@ static bool draw_save_import(LauncherModel* m, const LauncherTheme& th, int sour
+         if (ImGui::Button("Browse (built-in)", ImVec2(width, px(28))))
+             request_save_import_picker(m, source, true);
+     }
++    if (ImGui::Button("Export Save...", ImVec2(width, px(34))))
++        request_save_export_picker(m);
+     ImGui::EndDisabled();
++    if (g_save_export_status[0])
++        ImGui::TextColored(col(th.text_muted), "%s", g_save_export_status);
+     if (preview.state == RECOMP_LAUNCHER_SAVE_IMPORT_INVALID && preview.status_text[0]) {
+         ImGui::PushStyleColor(ImGuiCol_Text, col(th.warn));
+         ImGui::TextWrapped("%s", preview.status_text);
+@@ -3188,7 +3247,7 @@ static void draw_rom_sources(LauncherModel* m, const LauncherTheme& th, float wi
+     const bool save_import = launcher_model_save_import_get(m, m->rom_source_selected, &save_preview);
+     // Native-save setup belongs beneath the ROM picker. Let artwork yield to
+     // the Choose Save control even before a source has been previewed.
+-    const float reserve = px(210.0f + (save_import ? 88.0f :
++    const float reserve = px(210.0f + (save_import ? 190.0f :
+         m->saves_supported && source.primary ? 90.0f : 0.0f)) +
+         (builtin_file_picker_should_be_offered() ? px(70.0f) : 0.0f) +
+         ImGui::CalcTextSize(source.status_text, nullptr, false, width).y;
+@@ -3737,6 +3796,18 @@ void draw_save_row(LauncherModel* m, const LauncherTheme& th) {
+         launcher_model_clear_sram(m);             // backs up to .bak, then deletes
+     ImGui::EndDisabled();
+     ImGui::EndDisabled();
++    // Export the raw save to a file the player chooses, so progress
++    // survives uninstalling or moving to another machine/platform.
++    ImGui::Dummy(ImVec2(0, px(4)));
++    ImGui::BeginDisabled(!has_save || m->in_session);
++    if (ImGui::Button("Export Save...", ImVec2(ImGui::GetContentRegionAvail().x, px(30))))
++        request_save_export_picker(m);
++    ImGui::EndDisabled();
++    if (g_save_export_status[0]) {
++        ImGui::PushTextWrapPos();
++        ImGui::TextColored(col(th.text_muted), "%s", g_save_export_status);
++        ImGui::PopTextWrapPos();
++    }
+     if (m->sram_status[0]) {
+         ImGui::PushTextWrapPos();
+         ImGui::TextUnformatted(m->sram_status);
+@@ -7893,6 +7964,93 @@ void draw_assist_tools(LauncherModel* m, const LauncherTheme& th) {
      end_panel();
  }
  
@@ -96,7 +204,7 @@ index d6eaaef..287fc5c 100644
  void draw_credits(LauncherModel* m, const LauncherTheme& th) {
      if (!begin_panel("credits_page", 0, false)) {
          end_panel();
-@@ -17951,6 +18038,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
+@@ -17951,6 +18109,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
              const int count = 1 + (m->mods ? 1 : 0) +
                                (launcher_model_custom_content_available(m) ? 1 : 0) +
                                (m->has_assist_tools ? 1 : 0) +
@@ -104,7 +212,7 @@ index d6eaaef..287fc5c 100644
                                ((m->credits_text && m->credits_text[0]) ? 1 : 0);
              const float w = px(110.0f);
              const float content_w = px(155.0f);
-@@ -17975,6 +18063,11 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
+@@ -17975,6 +18134,11 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
                  if (ImGui::Button(ui_text("Assist Tools"), ImVec2(w, px(34))))
                      launcher_model_set_view(m, LNG_VIEW_ASSIST_TOOLS);
              }
@@ -116,7 +224,7 @@ index d6eaaef..287fc5c 100644
              if (m->credits_text && m->credits_text[0]) {
                  ImGui::SameLine(0, gap);
                  if (ImGui::Button(ui_text("Credits"), ImVec2(w, px(34))))
-@@ -18057,6 +18150,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
+@@ -18057,6 +18221,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
          case LNG_VIEW_CUSTOM_CONTENT: draw_custom_content(m, th);   break;
          case LNG_VIEW_ASSIST_TOOLS: draw_assist_tools(m, th);        break;
          case LNG_VIEW_CREDITS:      draw_credits(m, th);             break;
@@ -162,10 +270,18 @@ index d1b9c05..643a52f 100644
          ImGui::PushStyleColor(ImGuiCol_Text, col(theme.accent2));
          ImGui::TextUnformatted(ui->config.title ? ui->config.title : "Settings");
 diff --git a/src/common/launcher_model.c b/src/common/launcher_model.c
-index e1c2164..df70cc0 100644
+index e1c2164..4347073 100644
 --- a/src/common/launcher_model.c
 +++ b/src/common/launcher_model.c
-@@ -731,6 +731,15 @@ void launcher_model_init(LauncherModel* m,
+@@ -35,6 +35,7 @@
+ #include <ctype.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <time.h>
+ 
+ #if defined(_WIN32)
+ #  include <windows.h>
+@@ -731,6 +732,15 @@ void launcher_model_init(LauncherModel* m,
          m->display_layout_labels = game->display_layout_labels;
          m->num_display_layouts = game->num_display_layouts;
          m->has_assist_tools     = game->has_assist_tools != 0;
@@ -181,7 +297,7 @@ index e1c2164..df70cc0 100644
          m->assist_tools_note    = game->assist_tools_note;
          m->has_virtual_stylus   = game->has_virtual_stylus != 0;
          m->settings_bindings    = game->settings_bindings != 0;
-@@ -798,7 +807,7 @@ void launcher_model_init(LauncherModel* m,
+@@ -798,7 +808,7 @@ void launcher_model_init(LauncherModel* m,
          m->rom_patch_cache_dir  = game->rom_patch_cache_dir;
          m->rom_patch_required_sha1 = game->rom_patch_required_sha1;
  #if RECOMP_UI_ENABLE_MODS
@@ -190,6 +306,28 @@ index e1c2164..df70cc0 100644
          m->verified_rom_changed_cb = game->verified_rom_changed_cb;
  #else
          /* The provider ABI is always present for stable consumer structs, but
+@@ -5776,6 +5786,21 @@ static bool lm_import_file_atomic(const char* src, const char* dst) {
+         if (fclose(existing) || !lm_copy_file(dst, bak)) {
+             lm_remove_utf8(temp); return false;
+         }
++        // Dated backup too (<save>.bak-YYYYMMDD-HHMMSS), restorable by
++        // importing that file again. Best-effort: the plain .bak above
++        // already protects the previous save.
++        char stamp[32], dated[640];
++        time_t now = time(NULL);
++        struct tm tmv;
++#if defined(_WIN32)
++        localtime_s(&tmv, &now);
++#else
++        localtime_r(&now, &tmv);
++#endif
++        if (strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tmv) &&
++            snprintf(dated, sizeof(dated), "%s.bak-%s", dst, stamp) <
++                (int)sizeof(dated))
++            lm_copy_file(dst, dated);
+     } else if (errno != ENOENT) {
+         lm_remove_utf8(temp); return false;
+     }
 diff --git a/src/common/launcher_model.h b/src/common/launcher_model.h
 index aec035b..3d7b748 100644
 --- a/src/common/launcher_model.h

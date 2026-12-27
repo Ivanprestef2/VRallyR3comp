@@ -11,13 +11,21 @@ def engineRoot = pick("gbarecompRoot", "GBARECOMP_ROOT", new File(gameRoot, "gba
 def uiRoot = pick("recompUiRoot", "RECOMP_UI_ROOT", new File(gameRoot, "recomp-ui"))
 ext.gbaGame = [
     applicationId : "com.ivan.vrally3recomp",
-    versionCode   : 17,
-    versionName   : "1.0.4",
+    versionCode   : 18,
+    versionName   : "1.0.5",
     title         : "V-Rally 3",
     romLabel      : "V-Rally 3 (Europe) ROM",
     romSha1       : ["edc0dce8388b92e89bbe34cdeefc1320f4c392a1"],
     romSize       : 4194304,
     romFile       : "vrally3_eu.gba",
+    // Saved-game card in setup: export/import the raw EEPROM save,
+    // exact-size validated. Without these the card stays hidden.
+    // MUST match game_android.toml [save].path (../../saves/... from
+    // files/variants/vrally3/): the game writes files/saves/vrally3_eu.sav.
+    // Pointing this at roms/ left EXPORT SAVE disabled ("no deja") because
+    // hasSave() looked beside the ROM while the real save lives in saves/.
+    saveFile      : "saves/vrally3_eu.sav",
+    saveBytes     : 512,
     biosRequired  : false,
     orientation   : "landscape",
     payloadVersion: "1",

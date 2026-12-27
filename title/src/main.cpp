@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "gba_bus.h"       // gba::g_rom_read32_override
+#include "host_capture.h"  // capture::request_screenshot
+#include "host_overlay.h"  // HostOverlay for the trophy toast
 #include "gba_ppu.h"       // gba::g_ws_obj_attr_y_provider(_native), host bitmap
 #include "mod_function_hooks.h" // gba_mod_register_function_entry_plugin
 #include "player_config.h" // player_config_directory / player_config_file
@@ -511,6 +513,85 @@ void save_int_config(const char* wanted, int value) {
         output << "\n[VRally3]\n" << wanted << " = " << value << '\n';
 }
 
+// --- Local trophies (no server, config.ini [VRally3], same on all OS) -----
+// Detectable milestones only, from the race-scene signature: first race,
+// finishing a race (long race session that ends back in menus/results),
+// 10 minutes total driving, and taking a screenshot. Winning a rally/
+// championship, licences and Time Trial/Cross wins are NOT reliably
+// distinguishable from host-side signatures, so they are not claimed.
+struct Trophy { const char* key; const char* name; };
+constexpr Trophy kTrophies[] = {
+    {"trophy_first_race", "First race"},
+    {"trophy_finish_race", "Finish a race"},
+    {"trophy_endurance", "10 minutes driving"},
+    {"trophy_screenshot", "Photo finish (screenshot)"},
+};
+bool g_trophy[4] = {false, false, false, false};
+bool g_trophies_loaded = false;
+std::uint64_t g_race_frames_total = 0;
+std::uint64_t g_race_session_frames = 0;
+std::uint64_t g_race_inactive_frames = 0;
+std::string g_trophy_toast;
+std::uint64_t g_trophy_toast_until_frame = 0;
+
+void trophies_load() {
+    if (g_trophies_loaded || g_config_path.empty()) return;
+    g_trophies_loaded = true;
+    for (int i = 0; i < 4; ++i)
+        g_trophy[i] = load_int_config(kTrophies[i].key, 0) != 0;
+    g_race_frames_total =
+        std::uint64_t(load_int_config("race_frames_total", 0));
+}
+void trophy_unlock(int i) {
+    trophies_load();
+    if (g_trophy[i]) return;
+    g_trophy[i] = true;
+    save_int_config(kTrophies[i].key, 1);
+    g_trophy_toast = std::string("Trophy unlocked: ") + kTrophies[i].name;
+    g_trophy_toast_until_frame = g_frame + 300;
+    std::fprintf(stderr, "[vrally3] trophy unlocked: %s\n", kTrophies[i].name);
+}
+void trophies_frame() {
+    trophies_load();
+    const bool race_active =
+        g_race_seen && g_frame - g_last_race_frame < 120;
+    if (race_active) {
+        ++g_race_session_frames;
+        ++g_race_frames_total;
+        g_race_inactive_frames = 0;
+        if (g_race_session_frames == 600) trophy_unlock(0);
+        if (g_race_frames_total == 36000) {
+            trophy_unlock(2);
+            save_int_config("race_frames_total", int(g_race_frames_total));
+        }
+        if (g_race_frames_total % 3600 == 0)
+            save_int_config("race_frames_total", int(g_race_frames_total));
+    } else if (g_race_session_frames > 0) {
+        if (++g_race_inactive_frames > 600) {
+            if (g_race_session_frames > 5400) trophy_unlock(1);
+            save_int_config("race_frames_total", int(g_race_frames_total));
+            g_race_session_frames = 0;
+            g_race_inactive_frames = 0;
+        }
+    }
+}
+void trophy_overlay(gbarecomp::HostOverlay* ov) {
+    if (!ov || g_trophy_toast.empty() || g_frame > g_trophy_toast_until_frame ||
+        !ov->text_supported()) return;
+    const float mm = ov->drawable_px_per_mm();
+    const float size = 3.2f * mm, pad = 1.2f * mm;
+    const float w = ov->text_width(g_trophy_toast.c_str(), size,
+                                   gbarecomp::OverlaySpace::Drawable) + pad * 2;
+    const float h = size + pad * 2;
+    const float x = (ov->drawable_width() - w) / 2.0f;
+    const float y = pad * 3.0f;
+    ov->fill_rect(x, y, w, h, pad, {0, 0, 0, 190},
+                  gbarecomp::OverlaySpace::Drawable);
+    ov->text(x + pad, y + pad, size, {255, 220, 120, 255},
+             g_trophy_toast.c_str(), gbarecomp::OverlayAlign::Left,
+             gbarecomp::OverlaySpace::Drawable);
+}
+
 // --- RunOptions seams -------------------------------------------------------
 
 void apply_z_hooks(); // fix11, defined below
@@ -518,6 +599,7 @@ bool z_layer_enabled(); // fix11, defined below
 void wide_extended_view_frame(const gbarecomp::ExtendedViewFrameInfo* frame) {
     if (frame) g_frame = frame->frame_count;
     update_race_signature();
+    trophies_frame();
     apply_wide_hooks(); // survive the runtime's per-run hook reset
     apply_z_hooks();    // mod_runtime disables function hooks on mod reset
     // VRALLY_WIDE_DEBUG=1: scene-gate diagnostics (menu vs race IO/OAM).
@@ -679,6 +761,49 @@ const RecompRuntimeUiItem kWideUiItems[] = {
         RECOMP_RUNTIME_UI_CHOICE,
         0, 2, 1,
         kTexSmoothChoices, 3, kTexSmoothChoiceValues,
+    },
+    {
+        "display.screenshot",
+        "Display",
+        "Take screenshot (PNG)",
+        "Saves a PNG of the current frame into the screenshots folder "
+        "next to your config/data. On PC, PrintScreen or F12 does the "
+        "same during play. Turn this on to capture when you close the menu.",
+        RECOMP_RUNTIME_UI_BOOL,
+        0, 1, 1,
+        nullptr, 0, nullptr,
+    },
+    {
+        "display.screenshot_gallery",
+        "Display",
+        "Screenshots gallery",
+        "Lists the screenshots you have taken (newest first, with "
+        "thumbnails and dates). Open it to preview one, export it to "
+        "your Downloads folder, or delete it. Turn this on to open the "
+        "gallery over the game; Close or Esc returns here.",
+        RECOMP_RUNTIME_UI_BOOL,
+        0, 1, 1,
+        nullptr, 0, nullptr,
+    },
+    {
+        "trophies.first_race", "Trophies", "First race",
+        "Local trophy, no server: start your first race.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, nullptr, 0, nullptr,
+    },
+    {
+        "trophies.finish_race", "Trophies", "Finish a race",
+        "Local trophy: drive a full race through to the results/menus.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, nullptr, 0, nullptr,
+    },
+    {
+        "trophies.endurance", "Trophies", "10 minutes driving",
+        "Local trophy: 10 minutes total in races.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, nullptr, 0, nullptr,
+    },
+    {
+        "trophies.screenshot", "Trophies", "Photo finish (screenshot)",
+        "Local trophy: take a screenshot.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, nullptr, 0, nullptr,
     },
 };
 #endif
@@ -1252,13 +1377,49 @@ int tex_smooth_ui_set(const char* key, int value) {
     return 1;
 }
 
+int trophy_ui_get(const char* key, int* value_out) {
+    if (!key) return 0;
+    if (std::strcmp(key, "display.screenshot") == 0) { *value_out = 0; return 1; }
+    if (std::strcmp(key, "display.screenshot_gallery") == 0) {
+        *value_out = 0;
+        return 1;
+    }
+    static const char* const kKeys[4] = {
+        "trophies.first_race", "trophies.finish_race",
+        "trophies.endurance", "trophies.screenshot"};
+    for (int i = 0; i < 4; ++i)
+        if (std::strcmp(key, kKeys[i]) == 0) {
+            trophies_load();
+            *value_out = g_trophy[i] ? 1 : 0;
+            return 1;
+        }
+    return 0;
+}
+int trophy_ui_set(const char* key, int value) {
+    if (!key) return 0;
+    if (std::strcmp(key, "display.screenshot") == 0) {
+        if (value) {
+            gbarecomp::capture::request_screenshot();
+            trophy_unlock(3);
+        }
+        return 1;
+    }
+    if (std::strcmp(key, "display.screenshot_gallery") == 0) {
+        if (value) gbarecomp::capture::request_gallery();
+        return 1;
+    }
+    // Trophy rows are display-only; toggling them changes nothing.
+    return trophy_ui_get(key, &value);
+}
 int ui_get_all(const char* key, int* value_out) {
     return wide_ui_get(key, value_out) || arrows_ui_get(key, value_out) ||
-           z_ui_get(key, value_out) || tex_smooth_ui_get(key, value_out);
+           z_ui_get(key, value_out) || tex_smooth_ui_get(key, value_out) ||
+           trophy_ui_get(key, value_out);
 }
 int ui_set_all(const char* key, int value) {
     return wide_ui_set(key, value) || arrows_ui_set(key, value) ||
-           z_ui_set(key, value) || tex_smooth_ui_set(key, value);
+           z_ui_set(key, value) || tex_smooth_ui_set(key, value) ||
+           trophy_ui_set(key, value);
 }
 
 void configure_game(gbarecomp::RunOptions& opts, bool mobile) {
@@ -1300,6 +1461,7 @@ void configure_game(gbarecomp::RunOptions& opts, bool mobile) {
     // overrides, per-present request crops only while the V3D race scene
     // is active, and the Display menu gets the persistent toggle.
     opts.extended_view_frame = &wide_extended_view_frame;
+    opts.host_overlay = &trophy_overlay;
     opts.presentation_request = &wide_presentation_request;
 #ifdef VRALLY_HAVE_RUNTIME_UI
     opts.ui_extra_items = kWideUiItems;

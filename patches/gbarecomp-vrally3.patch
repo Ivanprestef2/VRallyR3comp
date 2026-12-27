@@ -19,11 +19,123 @@ index eec242d..5198872 100644
  endif()
  if(NOT GBARECOMP_PICTURE_BACKEND MATCHES "^(native-gpu|android-legacy|lle)$")
      message(FATAL_ERROR "Desktop graphics require native-gpu; Android uses GBARECOMP_ANDROID_GRAPHICS, and lle follows the named execution profile")
+diff --git a/platform/android/java/org/gbarecomp/GbaGameActivity.java b/platform/android/java/org/gbarecomp/GbaGameActivity.java
+index 0e5020d..9286c2c 100644
+--- a/platform/android/java/org/gbarecomp/GbaGameActivity.java
++++ b/platform/android/java/org/gbarecomp/GbaGameActivity.java
+@@ -1,7 +1,11 @@
+ package org.gbarecomp;
+ 
++import android.content.ContentValues;
+ import android.content.pm.ActivityInfo;
+ import android.content.res.AssetManager;
++import android.net.Uri;
++import android.os.Environment;
++import android.provider.MediaStore;
+ import android.graphics.Insets;
+ import android.os.Build;
+ import android.os.Bundle;
+@@ -212,6 +216,78 @@ public class GbaGameActivity extends SDLActivity {
+         }
+     }
+ 
++    /**
++     * Screenshot gallery export (called from native code over JNI): copies
++     * a PNG from app-private storage into the public Downloads folder
++     * (Download/VRally3Recomp) through MediaStore, which needs no storage
++     * permission on Android 10+. Android 9 (minSdk 28) has no RELATIVE_PATH,
++     * so it falls back to a direct file copy into public Downloads, which
++     * only succeeds when the legacy storage permission is already granted.
++     * Runs on the SDL thread; the copy is one PNG, so it stays brief.
++     */
++    public boolean exportScreenshotToDownloads(String sourcePath,
++                                               String displayName) {
++        File source = new File(sourcePath);
++        if (!source.isFile()) return false;
++        try {
++            if (Build.VERSION.SDK_INT >= 29) {
++                ContentValues values = new ContentValues();
++                values.put(MediaStore.Downloads.DISPLAY_NAME, displayName);
++                values.put(MediaStore.Downloads.MIME_TYPE, "image/png");
++                values.put(MediaStore.Downloads.RELATIVE_PATH,
++                           Environment.DIRECTORY_DOWNLOADS + "/VRally3Recomp");
++                values.put(MediaStore.Downloads.IS_PENDING, 1);
++                Uri uri = getContentResolver().insert(
++                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
++                if (uri == null) return false;
++                boolean copied = false;
++                try (InputStream input = new FileInputStream(source);
++                     java.io.OutputStream output =
++                         getContentResolver().openOutputStream(uri)) {
++                    if (output != null) {
++                        byte[] buffer = new byte[64 * 1024];
++                        int read;
++                        while ((read = input.read(buffer)) >= 0) {
++                            if (read > 0) output.write(buffer, 0, read);
++                        }
++                        copied = true;
++                    }
++                }
++                if (!copied) {
++                    getContentResolver().delete(uri, null, null);
++                    return false;
++                }
++                values.clear();
++                values.put(MediaStore.Downloads.IS_PENDING, 0);
++                getContentResolver().update(uri, values, null, null);
++                return true;
++            }
++            File dir = new File(
++                Environment.getExternalStoragePublicDirectory(
++                    Environment.DIRECTORY_DOWNLOADS), "VRally3Recomp");
++            if (!dir.isDirectory() && !dir.mkdirs()) return false;
++            File destination = new File(dir, displayName);
++            for (int n = 1; destination.exists(); ++n) {
++                int dot = displayName.lastIndexOf('.');
++                String stem = dot > 0 ? displayName.substring(0, dot)
++                                      : displayName;
++                String ext = dot > 0 ? displayName.substring(dot) : "";
++                destination = new File(dir, stem + "-" + n + ext);
++            }
++            try (InputStream input = new FileInputStream(source);
++                 FileOutputStream output = new FileOutputStream(destination)) {
++                byte[] buffer = new byte[64 * 1024];
++                int read;
++                while ((read = input.read(buffer)) >= 0) {
++                    if (read > 0) output.write(buffer, 0, read);
++                }
++            }
++            return destination.length() == source.length();
++        } catch (IOException | RuntimeException error) {
++            return false;
++        }
++    }
++
+     /** Files the player (or the running game) owns once they exist. */
+     private static boolean isPlayerOwned(String name) {
+         return name.equals("state.toml") || name.endsWith(".sav") ||
 diff --git a/platform/android/java/org/gbarecomp/GbaSetupActivity.java b/platform/android/java/org/gbarecomp/GbaSetupActivity.java
-index 3f9a216..21c22ec 100644
+index 3f9a216..faba59d 100644
 --- a/platform/android/java/org/gbarecomp/GbaSetupActivity.java
 +++ b/platform/android/java/org/gbarecomp/GbaSetupActivity.java
-@@ -50,6 +50,7 @@ public class GbaSetupActivity extends Activity {
+@@ -2,6 +2,7 @@ package org.gbarecomp;
+ 
+ import android.app.Activity;
+ import android.app.AlertDialog;
++import android.content.ContentValues;
+ import android.content.Intent;
+ import android.content.pm.ShortcutInfo;
+ import android.content.pm.ShortcutManager;
+@@ -15,6 +16,8 @@ import android.hardware.SensorManager;
+ import android.net.Uri;
+ import android.os.Build;
+ import android.os.Bundle;
++import android.os.Environment;
++import android.provider.MediaStore;
+ import android.provider.OpenableColumns;
+ import android.view.Gravity;
+ import android.view.View;
+@@ -50,6 +53,7 @@ public class GbaSetupActivity extends Activity {
      private static final int PICK_ROM = 1002;
      private static final int IMPORT_SAVE = 1003;
      private static final int EXPORT_SAVE = 1004;
@@ -31,7 +143,15 @@ index 3f9a216..21c22ec 100644
      private static final String SETUP_PREFERENCES = "setup";
      private static final String SKIP_LAUNCHER_ON_BOOT = "skip_launcher_on_boot";
      private static final long BIOS_SIZE = 16 * 1024;
-@@ -97,7 +98,8 @@ public class GbaSetupActivity extends Activity {
+@@ -74,6 +78,7 @@ public class GbaSetupActivity extends Activity {
+     private Button importSaveButton;
+     private Button exportSaveButton;
+     private Button exportBackupButton;
++    private Button restoreBackupButton;
+     private boolean busy;
+ 
+     /** The Activity that runs the game; games may override. */
+@@ -97,7 +102,8 @@ public class GbaSetupActivity extends Activity {
          boolean manageSave = getIntent().getBooleanExtra(EXTRA_MANAGE_SAVE, false);
          if (saves != null) installSaveShortcut();
          if (!manageSave && hasBundledPrivateAssets()) {
@@ -41,7 +161,7 @@ index 3f9a216..21c22ec 100644
              finish();
              return;
          }
-@@ -111,7 +113,8 @@ public class GbaSetupActivity extends Activity {
+@@ -111,7 +117,8 @@ public class GbaSetupActivity extends Activity {
          if (manageSave) return;
          if (!ready()) return;
          if (getIntent().getBooleanExtra(EXTRA_AUTOSTART, false)) {
@@ -51,7 +171,7 @@ index 3f9a216..21c22ec 100644
          } else if (skipLauncherOnBoot()) {
              launchGame();
          }
-@@ -159,6 +162,10 @@ public class GbaSetupActivity extends Activity {
+@@ -159,6 +166,10 @@ public class GbaSetupActivity extends Activity {
              transferSave(requestCode, data.getData());
              return;
          }
@@ -62,10 +182,53 @@ index 3f9a216..21c22ec 100644
          if (requestCode != PICK_BIOS && requestCode != PICK_ROM) return;
          final boolean bios = requestCode == PICK_BIOS;
          final Uri uri = data.getData();
-@@ -278,6 +285,30 @@ public class GbaSetupActivity extends Activity {
-             root.addView(card, margins(-1, -2, 0, dp(6), 0, dp(6)));
-         }
+@@ -256,7 +267,8 @@ public class GbaSetupActivity extends Activity {
  
+         if (saves != null) {
+             LinearLayout card = assetCard("3", "Saved game",
+-                "Import or export a raw .sav file. Quit the game to return here. " +
++                "Import or export a raw .sav file. Export saves to " +
++                "Download/VRally3Recomp. Quit the game to return here. " +
+                 "Import keeps your previous save as an exportable backup.");
+             saveStatus = statusText();
+             card.addView(saveStatus, margins(-1, -2, 0, dp(4), 0, dp(4)));
+@@ -275,6 +287,60 @@ public class GbaSetupActivity extends Activity {
+             exportBackupButton = actionButton("EXPORT PREVIOUS SAVE…");
+             exportBackupButton.setOnClickListener(view -> exportSave(true));
+             card.addView(exportBackupButton, margins(-1, dp(48), 0, dp(4), 0, 0));
++            restoreBackupButton = actionButton("RESTORE LATEST BACKUP…");
++            restoreBackupButton.setOnClickListener(view -> new AlertDialog.Builder(this)
++                .setTitle("Restore latest backup?")
++                .setMessage("Your current save will be kept as a dated backup, " +
++                    "then the newest dated backup becomes your progress.")
++                .setNegativeButton("Cancel", null)
++                .setPositiveButton("Restore", (dialog, which) -> {
++                    setBusy(true, "Restoring backup…");
++                    worker.execute(() -> {
++                        try {
++                            saves.restoreDatedBackup();
++                            runOnUiThread(() -> {
++                                if (isFinishing() || isDestroyed()) return;
++                                setBusy(false, null);
++                                refreshStatus();
++                                showError("Backup restored",
++                                    "Play will start from the restored progress.");
++                            });
++                        } catch (Exception error) {
++                            runOnUiThread(() -> {
++                                if (isFinishing() || isDestroyed()) return;
++                                setBusy(false, null);
++                                refreshStatus();
++                                showError("Restore failed", error.getMessage());
++                            });
++                        }
++                    });
++                })
++                .show());
++            card.addView(restoreBackupButton, margins(-1, dp(48), 0, dp(4), 0, 0));
++            root.addView(card, margins(-1, -2, 0, dp(6), 0, dp(6)));
++        }
++
 +        {
 +            File crashLog = crashLogFile();
 +            LinearLayout card = assetCard("!", "Crash log",
@@ -87,13 +250,103 @@ index 3f9a216..21c22ec 100644
 +                startActivityForResult(intent, EXPORT_CRASH_LOG);
 +            });
 +            card.addView(exportLog, margins(-1, dp(48), 0, dp(4), 0, 0));
-+            root.addView(card, margins(-1, -2, 0, dp(6), 0, dp(6)));
+             root.addView(card, margins(-1, -2, 0, dp(6), 0, dp(6)));
+         }
+ 
+@@ -416,6 +482,10 @@ public class GbaSetupActivity extends Activity {
+         exportSaveButton.setEnabled(available && saves.hasSave());
+         exportBackupButton.setEnabled(available && saves.hasBackup());
+         exportBackupButton.setVisibility(saves.hasBackup() ? View.VISIBLE : View.GONE);
++        if (restoreBackupButton != null) {
++            restoreBackupButton.setEnabled(available && saves.hasDatedBackup());
++            restoreBackupButton.setVisibility(saves.hasDatedBackup() ? View.VISIBLE : View.GONE);
 +        }
+         saveStatus.setText(NativeSaveStore.gameRunning() ? "Quit the game to manage saves."
+             : saves.hasSave() ? "Saved game available" : "No saved game yet");
+         saveStatus.setTextColor(Color.rgb(177, 187, 216));
+@@ -442,15 +512,43 @@ public class GbaSetupActivity extends Activity {
+     }
+ 
+     private void exportSave(boolean previous) {
++        final String displayName = config.romFile.replaceFirst("\\.[^.]+$", "") +
++            (previous ? "-previous.sav" : ".sav");
++        if (Build.VERSION.SDK_INT >= 29) {
++            // Direct to Download/VRally3Recomp through MediaStore, like the
++            // screenshot gallery: no storage permission and no document
++            // picker round trip (some OEM pickers refuse or rename .sav).
++            setBusy(true, "Exporting saved game…");
++            worker.execute(() -> {
++                try {
++                    byte[] snapshot = saves.exportSave(previous);
++                    exportBytesToDownloads(snapshot, displayName);
++                    runOnUiThread(() -> {
++                        if (isFinishing() || isDestroyed()) return;
++                        setBusy(false, null);
++                        refreshStatus();
++                        showError("Saved game exported",
++                            displayName + " was saved to Download/VRally3Recomp.");
++                    });
++                } catch (Exception error) {
++                    runOnUiThread(() -> {
++                        if (isFinishing() || isDestroyed()) return;
++                        setBusy(false, null);
++                        refreshStatus();
++                        showError("Save not exported", error.getMessage());
++                    });
++                }
++            });
++            return;
++        }
+         try {
+-            // Validate the selected source now; copy again after the picker so
+-            // no Activity field or saved-instance Bundle holds player data.
++            // Android 9 fallback: validate now, copy again after the picker
++            // so no Activity field or Bundle holds player data.
+             saves.exportSave(previous);
+             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+             intent.addCategory(Intent.CATEGORY_OPENABLE);
+             intent.setType("application/octet-stream");
+-            intent.putExtra(Intent.EXTRA_TITLE, config.romFile.replaceFirst("\\.[^.]+$", "") +
+-                (previous ? "-previous.sav" : ".sav"));
++            intent.putExtra(Intent.EXTRA_TITLE, displayName);
+             pendingPreviousExport = previous;
+             startActivityForResult(intent, EXPORT_SAVE);
+         } catch (IOException error) {
+@@ -458,6 +556,33 @@ public class GbaSetupActivity extends Activity {
+         }
+     }
+ 
++    private void exportBytesToDownloads(byte[] snapshot, String displayName)
++            throws IOException {
++        ContentValues values = new ContentValues();
++        values.put(MediaStore.Downloads.DISPLAY_NAME, displayName);
++        values.put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream");
++        values.put(MediaStore.Downloads.RELATIVE_PATH,
++                   Environment.DIRECTORY_DOWNLOADS + "/VRally3Recomp");
++        values.put(MediaStore.Downloads.IS_PENDING, 1);
++        Uri uri = getContentResolver().insert(
++            MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
++        if (uri == null)
++            throw new IOException("Android could not create the export in Downloads.");
++        boolean written = false;
++        try (OutputStream output = getContentResolver().openOutputStream(uri)) {
++            if (output == null)
++                throw new IOException("Android could not open the export in Downloads.");
++            output.write(snapshot);
++            output.flush();
++            written = true;
++        } finally {
++            if (!written) getContentResolver().delete(uri, null, null);
++        }
++        values.clear();
++        values.put(MediaStore.Downloads.IS_PENDING, 0);
++        getContentResolver().update(uri, values, null, null);
++    }
 +
-         infoStatus = text("", 13, Color.rgb(177, 187, 216));
-         infoStatus.setGravity(Gravity.CENTER);
-         root.addView(infoStatus, margins(-1, -2, 0, 0, 0, dp(6)));
-@@ -494,15 +525,103 @@ public class GbaSetupActivity extends Activity {
+     private boolean pendingPreviousExport;
+ 
+     private void transferSave(int requestCode, Uri uri) {
+@@ -494,15 +619,103 @@ public class GbaSetupActivity extends Activity {
          });
      }
  
@@ -197,6 +450,133 @@ index 3f9a216..21c22ec 100644
      private boolean skipLauncherOnBoot() {
          return getSharedPreferences(SETUP_PREFERENCES, MODE_PRIVATE)
              .getBoolean(SKIP_LAUNCHER_ON_BOOT, true);
+diff --git a/platform/android/java/org/gbarecomp/NativeSaveStore.java b/platform/android/java/org/gbarecomp/NativeSaveStore.java
+index 5bd206f..a5eab7a 100644
+--- a/platform/android/java/org/gbarecomp/NativeSaveStore.java
++++ b/platform/android/java/org/gbarecomp/NativeSaveStore.java
+@@ -8,6 +8,10 @@ import java.io.IOException;
+ import java.io.InputStream;
+ import java.nio.file.Files;
+ import java.nio.file.StandardCopyOption;
++import java.text.SimpleDateFormat;
++import java.util.Arrays;
++import java.util.Date;
++import java.util.Locale;
+ 
+ /** Raw cartridge-save exchange; never reads or converts execution snapshots. */
+ public final class NativeSaveStore {
+@@ -24,10 +28,40 @@ public final class NativeSaveStore {
+             throw new IOException("This game has no supported native-save size.");
+         save = privateFile(root, relativePath);
+         backup = privateFile(root, relativePath + ".previous.sav");
++        bytes = expectedBytes;
++        migrateLegacySave(root, relativePath);
+         int dot = romFile.lastIndexOf('.');
+         String stem = dot < 0 ? romFile : romFile.substring(0, dot);
+         suspendMarker = privateFile(root, "roms/" + stem + ".suspend.pending");
+-        bytes = expectedBytes;
++    }
++
++    /**
++     * One-time rescue: an early v1.0.5 test build pointed the save card at
++     * roms/<name>.sav while the game writes saves/<name>.sav, so an import
++     * done with that build landed beside the ROM where the game never reads
++     * it. If the real save is missing and an exact-size file sits in roms/,
++     * copy it to the real location (the original is left in place).
++     */
++    private void migrateLegacySave(File root, String relativePath) {
++        try {
++            if (save.isFile() && save.length() == bytes) return;
++            String name = save.getName();
++            if (relativePath.equals("roms/" + name)) return;
++            File legacy = privateFile(root, "roms/" + name);
++            if (!legacy.isFile() || legacy.length() != bytes) return;
++            File parent = save.getParentFile();
++            if (!parent.isDirectory() && !parent.mkdirs()) return;
++            File staged = File.createTempFile("save-migrate-", ".tmp", parent);
++            try {
++                try (InputStream in = new FileInputStream(legacy);
++                     FileOutputStream out = new FileOutputStream(staged)) {
++                    copyExact(in, out);
++                }
++                replace(staged, save);
++            } finally { Files.deleteIfExists(staged.toPath()); }
++        } catch (IOException ignored) {
++            // Migration is best-effort; a real save, when present, still wins.
++        }
+     }
+ 
+     private static File privateFile(File root, String relative) throws IOException {
+@@ -51,8 +85,8 @@ public final class NativeSaveStore {
+             throw new IOException("Quit the game before importing or exporting a saved game.");
+     }
+ 
+-    public boolean hasSave() { return save.isFile(); }
+-    public boolean hasBackup() { return backup.isFile(); }
++    public boolean hasSave() { return save.isFile() && save.length() == bytes; }
++    public boolean hasBackup() { return backup.isFile() && backup.length() == bytes; }
+ 
+     private void copyExact(InputStream input, FileOutputStream output) throws IOException {
+         if (input == null) throw new IOException("Android could not open the selected save.");
+@@ -94,6 +128,7 @@ public final class NativeSaveStore {
+             synchronized (SESSION) {
+                 requireStopped();
+                 if (save.exists()) {
++                    datedBackup(parent);
+                     File previous = File.createTempFile("save-backup-", ".tmp", parent);
+                     try {
+                         try (InputStream old = new FileInputStream(save);
+@@ -113,6 +148,50 @@ public final class NativeSaveStore {
+         }
+     }
+ 
++    /** Dated copy of the current save before import replaces it; keeps 5. */
++    private void datedBackup(File parent) {
++        try {
++            File dir = new File(parent, "backups");
++            if (!dir.isDirectory() && !dir.mkdirs()) return;
++            String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
++                .format(new Date());
++            String stem = save.getName().replaceFirst("\\.[^.]+$", "");
++            File dated = new File(dir, stem + "-" + stamp + ".sav");
++            try (InputStream in = new FileInputStream(save);
++                 FileOutputStream out = new FileOutputStream(dated)) {
++                copyExact(in, out);
++            }
++            File[] all = dir.listFiles((d, n) -> n.endsWith(".sav"));
++            if (all != null && all.length > 5) {
++                Arrays.sort(all, (a, b) -> a.getName().compareTo(b.getName()));
++                for (int i = 0; i < all.length - 5; i++) Files.deleteIfExists(all[i].toPath());
++            }
++        } catch (IOException ignored) {
++            // The previous-save backup still protects the old progress.
++        }
++    }
++
++    public boolean hasDatedBackup() { return newestDatedBackup() != null; }
++
++    private File newestDatedBackup() {
++        File parent = save.getParentFile();
++        if (parent == null) return null;
++        File[] all = new File(parent, "backups")
++            .listFiles((d, n) -> n.endsWith(".sav"));
++        if (all == null || all.length == 0) return null;
++        Arrays.sort(all, (a, b) -> a.getName().compareTo(b.getName()));
++        return all[all.length - 1];
++    }
++
++    /** Restore the newest dated backup (current save becomes a backup). */
++    public void restoreDatedBackup() throws IOException {
++        File newest = newestDatedBackup();
++        if (newest == null) throw new IOException("No dated backup yet.");
++        try (InputStream in = new FileInputStream(newest)) {
++            importSave(in);
++        }
++    }
++
+     private static void replace(File source, File destination) throws IOException {
+         // Same-directory atomic rename or fail with the original intact.
+         Files.move(source.toPath(), destination.toPath(),
 diff --git a/src/gba/gba_high_resolution.cpp b/src/gba/gba_high_resolution.cpp
 index 59d8264..74a907e 100644
 --- a/src/gba/gba_high_resolution.cpp
@@ -849,11 +1229,87 @@ index 94c0a87..a80d46f 100644
      std::vector<bool> selected(functions.size(),false);
      bool changed=true;
      while (changed) {
+diff --git a/src/runtime/host_capture.cpp b/src/runtime/host_capture.cpp
+index 1b27b0b..94512f1 100644
+--- a/src/runtime/host_capture.cpp
++++ b/src/runtime/host_capture.cpp
+@@ -120,6 +120,23 @@ void window_size(int* w, int* h) {
+ uint64_t frame_index() { return g_present; }
+ void set_png_writer(PngWriter writer) { g_png = writer; }
+ 
++namespace { bool g_screenshot_requested = false; bool g_gallery_requested = false; }
++void request_screenshot() { g_screenshot_requested = true; }
++bool consume_screenshot_request() {
++    const bool r = g_screenshot_requested;
++    g_screenshot_requested = false;
++    return r;
++}
++void request_gallery() { g_gallery_requested = true; }
++bool consume_gallery_request() {
++    const bool r = g_gallery_requested;
++    g_gallery_requested = false;
++    return r;
++}
++bool write_png(const std::string& path, const uint8_t* rgb, uint32_t w, uint32_t h) {
++    return g_png && g_png(path, rgb, w, h);
++}
++
+ bool load_script(std::vector<InputEvent>* out) {
+     if (g_script_path.empty()) return true;
+     std::FILE* f = std::fopen(g_script_path.c_str(), "r");
+diff --git a/src/runtime/host_capture.h b/src/runtime/host_capture.h
+index 9a86ee0..13c5ed9 100644
+--- a/src/runtime/host_capture.h
++++ b/src/runtime/host_capture.h
+@@ -30,6 +30,16 @@ bool load_script(std::vector<InputEvent>* out);  // false on a bad script
+ // PNG sink supplied by the runtime (RGB24, top-down).
+ using PngWriter = bool (*)(const std::string& path, const uint8_t* rgb, uint32_t w, uint32_t h);
+ void set_png_writer(PngWriter writer);
++// Player screenshot (PrintScreen/F12 or the runtime menu): any thread may
++// request; the presenter consumes it on the next presented frame and
++// writes a PNG through the same writer.
++void request_screenshot();
++bool consume_screenshot_request();
++// Screenshot gallery (runtime menu): any thread may request; the presenter
++// opens the gallery overlay on the next presented frame.
++void request_gallery();
++bool consume_gallery_request();
++bool write_png(const std::string& path, const uint8_t* rgb, uint32_t w, uint32_t h);
+ 
+ // Called by the window presenter for every presented frame (RGB24 top-down).
+ void on_frame(const uint8_t* rgb, int w, int h);
 diff --git a/src/runtime/host_window.cpp b/src/runtime/host_window.cpp
-index 55be916..ed820e4 100644
+index 55be916..407ab20 100644
 --- a/src/runtime/host_window.cpp
 +++ b/src/runtime/host_window.cpp
-@@ -103,6 +103,8 @@ Java_org_gbarecomp_GbaNative_setDisplayDpi(JNIEnv*, jclass, jfloat xdpi, jfloat
+@@ -23,11 +23,14 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <ctime>
+ #include <fstream>
+ #include <filesystem>
++#include <map>
+ #include <memory>
+ #include <string>
+ #include <vector>
++#include <sys/stat.h>
+ 
+ #include "color_lut.h"
+ #include "hd_gpu_renderer.h"
+@@ -49,6 +52,11 @@
+ #include "imgui.h"
+ #include "imgui_impl_sdl2.h"
+ #include "imgui_impl_sdlrenderer2.h"
++// Screenshot-gallery thumbnails. Static linkage: the launcher TUs already
++// provide the global stb_image symbols in the same executable.
++#define STB_IMAGE_STATIC
++#define STB_IMAGE_IMPLEMENTATION
++#include "third_party/stb_image.h"
+ 
+ #if !SDL_VERSION_ATLEAST(2, 0, 17)
+ #error "The recomp-ui SDL_Renderer2 runtime adapter requires SDL 2.0.17 or newer"
+@@ -103,6 +111,8 @@ Java_org_gbarecomp_GbaNative_setDisplayDpi(JNIEnv*, jclass, jfloat xdpi, jfloat
  #endif
  #include <windows.h>
  #include <dwmapi.h>
@@ -862,7 +1318,21 @@ index 55be916..ed820e4 100644
  #endif
  
  namespace gbarecomp {
-@@ -390,6 +392,7 @@ struct Backend {
+@@ -118,6 +128,7 @@ enum HostHotkey {
+     HK_WINDOW_BIGGER, HK_WINDOW_SMALLER,
+     HK_VOLUME_UP, HK_VOLUME_DOWN, HK_DISPLAY_PERF,
+     HK_SOLAR_BRIGHTER, HK_SOLAR_DIMMER, HK_SOLAR_LIVE,
++    HK_SCREENSHOT,
+     HK_COUNT
+ };
+ 
+@@ -385,11 +396,13 @@ struct Backend {
+         uint16_t buttons = 0;
+         bool active = false;
+         bool pad = false;
++        bool shot = false;  // screenshot touch button owns this finger
+         bool toggle = false;
+         bool toggle_dragging = false;  // the toggle is being repositioned
          float start_x = 0.0f, start_y = 0.0f;
          float grab_dx = 0.0f, grab_dy = 0.0f;  // toggle centre - finger
          bool routed = false;
@@ -870,7 +1340,7 @@ index 55be916..ed820e4 100644
      };
      std::array<TouchPoint, 10> touches{};
      // Virtual gamepad capability (Android by default; desktop via
-@@ -401,6 +404,19 @@ struct Backend {
+@@ -401,6 +414,25 @@ struct Backend {
      // keeps its place across rotation. Unset = bottom-right corner.
      bool toggle_pos_saved = false;
      float toggle_fx = 0.0f, toggle_fy = 0.0f;
@@ -884,13 +1354,19 @@ index 55be916..ed820e4 100644
 +    bool pad_editing = false;
 +    bool pad_layout_saved = false;
 +    bool pad_menu_saved = false;
-+    float pad_fx[8] = {}, pad_fy[8] = {};
++    bool pad_shot_saved = false;
++    float pad_fx[9] = {}, pad_fy[9] = {};
++    // Screenshot touch button (camera): player toggle, on by default, its
++    // own saved centre like Menu (index 8). Hidden for the one present that
++    // writes its own PNG so it never appears in the shot it took.
++    bool shot_button = true;
++    bool shot_hide_next = false;
 +    int pad_scale_pct = 100;
 +    int pad_opacity_pct = 100;
      std::string touch_config_dir;
      // A game input policy consumes touches (RunOptions::input_frame).
      bool touch_policy = false;
-@@ -422,6 +438,7 @@ struct Backend {
+@@ -422,6 +454,7 @@ struct Backend {
      void (*host_overlay)(HostOverlay*) = nullptr;
      bool anchor_top = false;         // portrait: image at the top edge
      bool black_bars = false;
@@ -898,15 +1374,53 @@ index 55be916..ed820e4 100644
      bool insets_from_env = false;    // GBARECOMP_SAFE_INSETS overrides platform
      // Mobile lifecycle / haptics.
      bool backgrounded = false;
-@@ -661,6 +678,7 @@ struct PadLayout {
+@@ -540,6 +573,36 @@ struct Backend {
+     std::string  title;                 // base window title (readout restores it)
+     Uint32       fps_window_start = 0;
+     int          fps_presents = 0;
++    // Player screenshot + brief on-screen notice (capture/trophy toasts).
++    std::string  toast;
++    Uint32       toast_until = 0;
++    std::uint64_t presents_total = 0;
++    // Game render resolution of the last presented frame: the sampled
++    // framebuffer (240x160 native, Nx with presentation supersampling or
++    // the title's HD/z-buffer layer), minus the widescreen crop rows.
++    // This is what the FPS readout shows -- never the window/screen size.
++    int render_w = 0;
++    int render_h = 0;
++#if defined(GBARECOMP_RUNTIME_UI)
++    // Screenshot gallery overlay (runtime menu > Screenshots gallery):
++    // lists <config dir>/screenshots/*.png newest first with thumbnails,
++    // preview, export to Downloads and delete with confirmation. Same
++    // ImGui overlay on Android and PC, reached like Take screenshot.
++    struct GalleryEntry {
++        std::string path;
++        std::string name;
++        std::string date;
++        std::uint64_t bytes = 0;
++        SDL_Texture* texture = nullptr;
++        int tex_w = 0, tex_h = 0;
++        bool texture_tried = false;
++    };
++    bool gallery_open = false;
++    std::vector<GalleryEntry> gallery;
++    int gallery_selected = -1;
++    bool gallery_confirm_delete = false;
++    std::string gallery_status;
++#endif
+     // MC-WS-002: opt-in per-present timing/scanout ring (see above).
+     PresentCadence cadence;
+ };
+@@ -661,6 +724,8 @@ struct PadLayout {
      PadRect l, r, select, start;
      PadRect toggle;
      PadRect menu;
++    PadCircle shot;
 +    PadRect edit_done, edit_reset;
  };
  
  PadLayout compute_pad_layout(const Backend* b) {
-@@ -694,6 +712,7 @@ PadLayout compute_pad_layout(const Backend* b) {
+@@ -694,6 +759,7 @@ PadLayout compute_pad_layout(const Backend* b) {
          s = std::clamp(avail_w / need_w, 0.65f, 1.0f);
          if (band_avail >= kBandNeed * 0.65f) s = std::min(s, band_avail / kBandNeed);
      }
@@ -914,7 +1428,7 @@ index 55be916..ed820e4 100644
      const float margin = kMargin * s * mm;
      const float arm = kArm * s * mm;
      const float button_r = kButtonR * s * mm;
-@@ -759,6 +778,33 @@ PadLayout compute_pad_layout(const Backend* b) {
+@@ -759,6 +825,48 @@ PadLayout compute_pad_layout(const Backend* b) {
      // control stays between the shoulders, inside the same safe-area bounds.
      p.menu = {(left + right) * 0.5f - 7.5f * mm, top + margin,
                15.0f * mm, shoulder_h};
@@ -937,6 +1451,21 @@ index 55be916..ed820e4 100644
 +    // rotation into a narrower safe area) push it partly off-screen.
 +    p.menu.x = std::clamp(p.menu.x, left, std::max(left, right - p.menu.w));
 +    p.menu.y = std::clamp(p.menu.y, top, std::max(top, bottom - p.menu.h));
++    // Screenshot button default: top row, clear of Menu and the shoulders.
++    // Landscape sits left of R; portrait takes the free top-right corner
++    // (its shoulders live on the control band, not the top row).
++    p.shot.r = 5.0f * s * mm;
++    p.shot.y = top + margin + shoulder_h * 0.5f;
++    p.shot.x = dw >= dh ? right - margin - shoulder_w - 3.5f * s * mm - p.shot.r
++                        : right - margin - p.shot.r;
++    if (b->pad_shot_saved) {
++        p.shot.x = centre_x(8);
++        p.shot.y = centre_y(8);
++    }
++    p.shot.x = std::clamp(p.shot.x, left + p.shot.r,
++                          std::max(left + p.shot.r, right - p.shot.r));
++    p.shot.y = std::clamp(p.shot.y, top + p.shot.r,
++                          std::max(top + p.shot.r, bottom - p.shot.r));
 +    // DONE/RESET sit one row below the default Menu spot (top centre), so
 +    // the editor never covers the Menu button it is meant to let the player
 +    // drag. Their hit test also runs before the drag pick, so they stay
@@ -948,7 +1477,7 @@ index 55be916..ed820e4 100644
      return p;
  }
  
-@@ -867,8 +913,16 @@ public:
+@@ -867,8 +975,16 @@ public:
              *dy = y;
              return;
          }
@@ -966,7 +1495,7 @@ index 55be916..ed820e4 100644
      }
  
  protected:
-@@ -1071,10 +1125,12 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
+@@ -1071,10 +1187,12 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
      const float mm = b->px_per_mm;
      // Every control: a dark translucent backing (legible over any scenery),
      // a bright outline, and a solid gold fill while pressed.
@@ -983,7 +1512,7 @@ index 55be916..ed820e4 100644
      const float line = std::max(2.0f, 0.45f * mm);
      auto on = [held](int bit) { return (held & (1u << bit)) != 0; };
  
-@@ -1099,8 +1155,8 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
+@@ -1099,8 +1217,8 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
          if (ov.text_supported())
              ov.text(c.x, c.y - 2.6f * mm, 5.2f * mm, label, text, OverlayAlign::Center, S);
      };
@@ -994,7 +1523,7 @@ index 55be916..ed820e4 100644
  
      auto pill = [&](const PadRect& r, int bit, const char* text, float radius) {
          ov.fill_rect(r.x, r.y, r.w, r.h, radius, on(bit) ? pressed : backing, S);
-@@ -1115,6 +1171,25 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
+@@ -1115,6 +1233,58 @@ void draw_touch_pad(Backend* b, HostOverlay& ov) {
      pill(p.r, 8, "R", 2.0f * mm);
      pill(p.select, 2, "SELECT", p.select.h * 0.5f);
      pill(p.start, 3, "START", p.start.h * 0.5f);
@@ -1017,15 +1546,49 @@ index 55be916..ed820e4 100644
 +                    "Drag buttons to move them", OverlayAlign::Center, S);
 +        }
 +    }
++}
++void draw_shot_button(Backend* b, HostOverlay& ov) {
++    if (!b->touch_controls) return;
++    if (!b->shot_button && !b->pad_editing) return;
++    if (b->shot_hide_next && !b->pad_editing) return;
++    const PadLayout p = compute_pad_layout(b);
++    const auto S = OverlaySpace::Drawable;
++    const float mm = b->px_per_mm;
++    const float op = std::clamp(b->pad_opacity_pct, 30, 100) / 100.0f;
++    auto A = [op](int a) { return static_cast<std::uint8_t>(a * op); };
++    bool held = false;
++    for (const auto& t : b->touches) held = held || (t.active && t.shot);
++    const OverlayColor backing = held ? OverlayColor{255, 214, 74, A(230)}
++                                      : OverlayColor{12, 16, 28, A(150)};
++    const OverlayColor outline{240, 244, 252, A(210)};
++    const OverlayColor glyph{255, 255, 255, A(235)};
++    const float line = std::max(2.0f, 0.45f * mm);
++    ov.fill_circle(p.shot.x, p.shot.y, p.shot.r, backing, S);
++    ov.stroke_circle(p.shot.x, p.shot.y, p.shot.r, line, outline, S);
++    // Camera glyph: body, top bump, lens ring and flash dot.
++    const float bw = p.shot.r * 1.15f, bh = p.shot.r * 0.78f;
++    const float bx = p.shot.x - bw * 0.5f, by = p.shot.y - bh * 0.42f;
++    ov.stroke_rect(bx, by, bw, bh, bh * 0.22f, line * 0.8f, glyph, S);
++    ov.fill_rect(p.shot.x - bw * 0.18f, by - bh * 0.20f, bw * 0.36f,
++                 bh * 0.20f, 0, glyph, S);
++    ov.stroke_circle(p.shot.x, p.shot.y + bh * 0.08f, bh * 0.27f,
++                     line * 0.8f, glyph, S);
++    ov.fill_circle(bx + bw * 0.82f, by + bh * 0.24f, bh * 0.09f, glyph, S);
++    if (b->pad_editing && !b->shot_button && ov.text_supported()) {
++        const float size = 3.0f * mm;
++        ov.text(p.shot.x, p.shot.y + p.shot.r + 1.0f * mm, size, glyph,
++                "OFF", OverlayAlign::Center, S);
++    }
  }
  void draw_pad_toggle(Backend* b, HostOverlay& ov) {
      if (!pad_toggle_available(b)) return;
-@@ -1211,6 +1286,17 @@ void save_touch_config(const Backend* b) {
+@@ -1211,6 +1381,21 @@ void save_touch_config(const Backend* b) {
          f << "toggle_x = " << b->toggle_fx << "\n";
          f << "toggle_y = " << b->toggle_fy << "\n";
      }
 +    f << "pad_scale = " << b->pad_scale_pct << "\n";
 +    f << "pad_opacity = " << b->pad_opacity_pct << "\n";
++    f << "screenshot_button = " << (b->shot_button ? 1 : 0) << "\n";
 +    if (b->pad_layout_saved) {
 +        static const char* names[7] = {"dpad","a","b","l","r","select","start"};
 +        for (int i = 0; i < 7; ++i)
@@ -1035,25 +1598,389 @@ index 55be916..ed820e4 100644
 +    if (b->pad_menu_saved)
 +        f << "pad_menu_x = " << b->pad_fx[7] << "\n"
 +          << "pad_menu_y = " << b->pad_fy[7] << "\n";
++    if (b->pad_shot_saved)
++        f << "pad_shot_x = " << b->pad_fx[8] << "\n"
++          << "pad_shot_y = " << b->pad_fy[8] << "\n";
      if (b->audio_enhanced_saved) {
          f << "\n[Audio]\n";
          f << "enhanced = " << (b->audio_enhanced ? 1 : 0) << "\n";
-@@ -1459,9 +1545,13 @@ void draw_host_chrome(Backend* b, HostOverlay& ov, bool menu_open) {
+@@ -1251,12 +1436,14 @@ const char* const kHotkeyNames[HK_COUNT] = {
+     "WindowBigger", "WindowSmaller",
+     "VolumeUp", "VolumeDown", "DisplayPerf",
+     "SolarBrighter", "SolarDimmer", "SolarLive",
++    "Screenshot",
+ };
+ const char* const kHotkeyDefaults[HK_COUNT] = {
+     "Alt+Return", "Shift+P", "Tab",
+     "", "",
+     "", "", "F",
+     "", "", "",
++    "PrintScreen",
+ };
+ 
+ // SDL_GetScancodeFromName plus the same lowercase aliases recomp-ui's
+@@ -1437,8 +1624,15 @@ bool runtime_menu_open(const Backend* b) {
+ // handheld play where there is no title bar to carry it.
+ void draw_fps(Backend* b, HostOverlay& ov) {
+     if (!b->fps_readout || b->fps_value <= 0.0 || !ov.text_supported()) return;
+-    char text[32];
+-    std::snprintf(text, sizeof(text), "%.1f fps", b->fps_value);
++    // Render resolution of the game (sampled framebuffer minus widescreen
++    // crop), NOT the window/screen size: resizing the window must not
++    // change this number, raising supersampling/z-buffer must.
++    char text[80];
++    if (b->render_w > 0 && b->render_h > 0)
++        std::snprintf(text, sizeof(text), "%.1f fps | render %dx%d",
++                      b->fps_value, b->render_w, b->render_h);
++    else
++        std::snprintf(text, sizeof(text), "%.1f fps", b->fps_value);
+     const float mm = ov.drawable_px_per_mm();
+     const float size = 3.0f * mm, pad = 1.0f * mm;
+     const float w = ov.text_width(text, size, OverlaySpace::Drawable) + pad * 2.0f;
+@@ -1455,13 +1649,327 @@ void draw_fps(Backend* b, HostOverlay& ov) {
+ // the virtual pad and its toggle, the engine long-press cue, then (runtime UI
+ // builds) the settings menu on top. Nothing here reads or writes guest state
+ // except through the game's own overlay callback.
++void draw_toast(Backend* b, HostOverlay& ov) {
++    if (b->toast.empty() || SDL_GetTicks() > b->toast_until ||
++        !ov.text_supported()) return;
++    const float mm = ov.drawable_px_per_mm();
++    const float size = 3.2f * mm, pad = 1.2f * mm;
++    const float w = ov.text_width(b->toast.c_str(), size, OverlaySpace::Drawable) + pad * 2.0f;
++    const float h = size + pad * 2.0f;
++    const float x = (ov.drawable_width() - w) / 2.0f;
++    const float y = ov.drawable_height() - h - pad * 3.0f;
++    ov.fill_rect(x, y, w, h, pad, {0, 0, 0, 190}, OverlaySpace::Drawable);
++    ov.text(x + pad, y + pad, size, {255, 220, 120, 255}, b->toast.c_str(),
++            OverlayAlign::Left, OverlaySpace::Drawable);
++}
++
++// --- Screenshot gallery ---------------------------------------------------
++// One overlay for Android and PC (the runtime menu is the same ImGui menu
++// on both, so the gallery is reachable on Android exactly like
++// Display > Take screenshot). Files live in <config dir>/screenshots/;
++// export copies to the user's Downloads folder (Android: MediaStore
++// Download/VRally3Recomp via the Activity, no storage permission needed).
++
++std::filesystem::path screenshots_dir(Backend* b) {
++    std::filesystem::path dir = b->launcher_config_path.empty()
++        ? std::filesystem::path(".")
++        : std::filesystem::path(b->launcher_config_path).parent_path();
++    if (dir.empty()) dir = ".";
++    return dir / "screenshots";
++}
++
++#if defined(GBARECOMP_RUNTIME_UI)
++void gallery_clear(Backend* b) {
++    for (auto& e : b->gallery)
++        if (e.texture) SDL_DestroyTexture(e.texture);
++    b->gallery.clear();
++    b->gallery_selected = -1;
++    b->gallery_confirm_delete = false;
++}
++
++void gallery_refresh(Backend* b) {
++    gallery_clear(b);
++    const std::filesystem::path dir = screenshots_dir(b);
++    std::error_code ec;
++    struct Found { std::filesystem::path path; std::filesystem::file_time_type when; };
++    std::vector<Found> found;
++    for (const auto& item : std::filesystem::directory_iterator(dir, ec)) {
++        if (!item.is_regular_file(ec)) continue;
++        std::string ext = item.path().extension().string();
++        for (char& c : ext) c = char(std::tolower((unsigned char)c));
++        if (ext != ".png") continue;
++        found.push_back({item.path(), item.last_write_time(ec)});
++    }
++    std::sort(found.begin(), found.end(),
++              [](const Found& a, const Found& c) { return a.when > c.when; });
++    if (found.size() > 200) found.resize(200);
++    for (const auto& f : found) {
++        Backend::GalleryEntry e;
++        e.path = f.path.string();
++        e.name = f.path.filename().string();
++        e.bytes = std::filesystem::file_size(f.path, ec);
++        struct stat st {};
++        const std::time_t t = ::stat(e.path.c_str(), &st) == 0 ? st.st_mtime
++                                                                : 0;
++        char stamp[32] = {};
++        if (const std::tm* tm = std::localtime(&t))
++            std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M", tm);
++        e.date = stamp;
++        b->gallery.push_back(std::move(e));
++    }
++    if (!b->gallery.empty()) b->gallery_selected = 0;
++    std::fprintf(stderr, "[vrally3] gallery listed %zu screenshot(s) in %s\n",
++                 b->gallery.size(), dir.string().c_str());
++    for (const auto& e : b->gallery)
++        std::fprintf(stderr, "[vrally3] gallery entry %s %s %llu bytes\n",
++                     e.name.c_str(), e.date.c_str(),
++                     (unsigned long long)e.bytes);
++}
++
++void gallery_open_overlay(Backend* b) {
++    gallery_refresh(b);
++    b->gallery_status.clear();
++    b->gallery_open = true;
++}
++
++std::filesystem::path downloads_dir() {
++    if (const char* env = std::getenv("VRALLY_DOWNLOADS_DIR"))
++        if (*env) return env;
++#if defined(_WIN32)
++    if (const char* home = std::getenv("USERPROFILE"))
++        return std::filesystem::path(home) / "Downloads";
++#elif defined(__ANDROID__)
++    return "/sdcard/Download";
++#else
++    const char* home = std::getenv("HOME");
++    if (home) {
++        // Respect a localized Downloads folder (Descargas, Téléchargements…)
++        // when the desktop declares one.
++        std::ifstream dirs(std::filesystem::path(home) /
++                           ".config/user-dirs.dirs");
++        std::string line;
++        while (std::getline(dirs, line)) {
++            const std::string key = "XDG_DOWNLOAD_DIR=";
++            if (line.rfind(key, 0) != 0) continue;
++            std::string value = line.substr(key.size());
++            if (value.size() >= 2 && value.front() == '"' &&
++                value.back() == '"')
++                value = value.substr(1, value.size() - 2);
++            const std::string token = "$HOME";
++            if (value.rfind(token, 0) == 0)
++                value = std::string(home) + value.substr(token.size());
++            if (!value.empty()) return value;
++        }
++        return std::filesystem::path(home) / "Downloads";
++    }
++#endif
++    return "Downloads";
++}
++
++bool gallery_export(Backend* b, const Backend::GalleryEntry& entry) {
++    bool ok = false;
++    std::string destination;
++#if defined(__ANDROID__)
++    // MediaStore insert through the Activity (Download/VRally3Recomp).
++    // Scoped storage forbids writing /sdcard/Download directly, and a SAF
++    // picker would need an Activity-result round trip mid-game; MediaStore
++    // needs no permission on Android 10+ (minSdk 28 falls back in Java).
++    if (auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv())) {
++        if (jobject activity = static_cast<jobject>(SDL_AndroidGetActivity())) {
++            jclass cls = env->GetObjectClass(activity);
++            jmethodID method = cls ? env->GetMethodID(
++                cls, "exportScreenshotToDownloads",
++                "(Ljava/lang/String;Ljava/lang/String;)Z") : nullptr;
++            if (method) {
++                jstring src = env->NewStringUTF(entry.path.c_str());
++                jstring name = env->NewStringUTF(entry.name.c_str());
++                ok = env->CallBooleanMethod(activity, method, src, name) ==
++                     JNI_TRUE;
++                if (env->ExceptionCheck()) { env->ExceptionClear(); ok = false; }
++                env->DeleteLocalRef(src);
++                env->DeleteLocalRef(name);
++            }
++            if (cls) env->DeleteLocalRef(cls);
++            env->DeleteLocalRef(activity);
++        }
++    }
++    destination = "Downloads/VRally3Recomp/" + entry.name;
++#else
++    const std::filesystem::path dir = downloads_dir();
++    std::error_code ec;
++    std::filesystem::create_directories(dir, ec);
++    std::filesystem::path dst = dir / entry.name;
++    const std::string stem = dst.stem().string();
++    const std::string ext = dst.extension().string();
++    for (int n = 1; std::filesystem::exists(dst, ec); ++n)
++        dst = dir / (stem + "-" + std::to_string(n) + ext);
++    ok = std::filesystem::copy_file(entry.path, dst, ec) && !ec &&
++         std::filesystem::file_size(dst, ec) == entry.bytes;
++    destination = dst.string();
++#endif
++    b->gallery_status = ok ? "Exported to " + destination
++                           : "Export failed: " + entry.name;
++    b->toast = b->gallery_status;
++    b->toast_until = SDL_GetTicks() + 3000;
++    std::fprintf(stderr, "[vrally3] screenshot export %s %s -> %s\n",
++                 ok ? "ok" : "FAILED", entry.path.c_str(),
++                 destination.c_str());
++    return ok;
++}
++
++bool gallery_delete(Backend* b, const Backend::GalleryEntry& entry) {
++    std::error_code ec;
++    const bool ok = std::filesystem::remove(entry.path, ec) && !ec;
++    std::fprintf(stderr, "[vrally3] screenshot delete %s %s\n",
++                 ok ? "ok" : "FAILED", entry.path.c_str());
++    b->gallery_status = ok ? "Deleted " + entry.name
++                           : "Delete failed: " + entry.name;
++    if (ok) gallery_refresh(b);
++    return ok;
++}
++
++SDL_Texture* gallery_texture(Backend* b, Backend::GalleryEntry& e) {
++    if (e.texture || e.texture_tried) return e.texture;
++    e.texture_tried = true;
++    int w = 0, h = 0, channels = 0;
++    unsigned char* pixels = stbi_load(e.path.c_str(), &w, &h, &channels, 4);
++    if (!pixels || w <= 0 || h <= 0) {
++        if (pixels) stbi_image_free(pixels);
++        return nullptr;
++    }
++    e.texture = SDL_CreateTexture(b->renderer, SDL_PIXELFORMAT_RGBA32,
++                                  SDL_TEXTUREACCESS_STATIC, w, h);
++    if (e.texture) {
++        SDL_UpdateTexture(e.texture, nullptr, pixels, w * 4);
++        SDL_SetTextureScaleMode(e.texture, SDL_ScaleModeLinear);
++        e.tex_w = w;
++        e.tex_h = h;
++    }
++    stbi_image_free(pixels);
++    return e.texture;
++}
++
++void draw_gallery(Backend* b) {
++    if (!b->gallery_open) return;
++    const ImGuiIO& io = ImGui::GetIO();
++    const ImVec2 display = io.DisplaySize;
++    ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f),
++                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
++    ImGui::SetNextWindowSize(ImVec2(display.x * 0.94f, display.y * 0.92f),
++                             ImGuiCond_Always);
++    bool open = true;
++    if (!ImGui::Begin("Screenshots", &open,
++                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove |
++                      ImGuiWindowFlags_NoResize)) {
++        ImGui::End();
++        if (!open) { b->gallery_open = false; gallery_clear(b); }
++        return;
++    }
++    if (!open) {  // title-bar X
++        ImGui::End();
++        b->gallery_open = false;
++        gallery_clear(b);
++        return;
++    }
++    if (ImGui::Button("Close")) {
++        ImGui::End();
++        b->gallery_open = false;
++        gallery_clear(b);
++        return;
++    }
++    ImGui::SameLine();
++    if (ImGui::Button("Refresh")) gallery_refresh(b);
++    ImGui::SameLine();
++    ImGui::Text("%zu screenshot(s)", b->gallery.size());
++    if (!b->gallery_status.empty()) ImGui::TextWrapped("%s",
++                                                       b->gallery_status.c_str());
++    ImGui::Separator();
++    if (b->gallery.empty()) {
++        ImGui::TextWrapped("No screenshots yet. Take one with PrintScreen/F12 "
++                           "or Display > Take screenshot, then come back here "
++                           "to view and export it to Downloads.");
++        ImGui::End();
++        return;
++    }
++    const bool narrow = display.x < 760.0f;
++    const float list_w = narrow ? 0.0f : display.x * 0.34f;
++    const float avail_h = ImGui::GetContentRegionAvail().y;
++    // List (thumbnails + name/date), newest first.
++    ImGui::BeginChild("gallery-list",
++                      ImVec2(list_w, narrow ? avail_h * 0.42f : 0.0f), true);
++    for (int i = 0; i < int(b->gallery.size()); ++i) {
++        auto& e = b->gallery[size_t(i)];
++        ImGui::PushID(i);
++        const bool selected = i == b->gallery_selected;
++        if (SDL_Texture* tex = gallery_texture(b, e)) {
++            const float tw = 96.0f;
++            const float th = e.tex_w > 0 ? tw * float(e.tex_h) / float(e.tex_w)
++                                         : tw * 0.625f;
++            ImGui::Image(reinterpret_cast<ImTextureID>(tex), ImVec2(tw, th));
++            ImGui::SameLine();
++        }
++        const std::string label = e.name + "\n" + e.date;
++        if (ImGui::Selectable(label.c_str(), selected, 0,
++                              ImVec2(0, 52.0f))) {
++            b->gallery_selected = i;
++            b->gallery_confirm_delete = false;
++        }
++        ImGui::PopID();
++    }
++    ImGui::EndChild();
++    if (!narrow) ImGui::SameLine();
++    // Preview + actions for the selected screenshot.
++    ImGui::BeginChild("gallery-preview", ImVec2(0, 0), true);
++    if (b->gallery_selected >= 0 &&
++        b->gallery_selected < int(b->gallery.size())) {
++        auto& e = b->gallery[size_t(b->gallery_selected)];
++        ImGui::TextWrapped("%s  %s  (%llu KB)", e.name.c_str(),
++                           e.date.c_str(),
++                           (unsigned long long)(e.bytes / 1024));
++        if (ImGui::Button("Export to Downloads")) gallery_export(b, e);
++        ImGui::SameLine();
++        if (!b->gallery_confirm_delete) {
++            if (ImGui::Button("Delete")) b->gallery_confirm_delete = true;
++        } else {
++            if (ImGui::Button("Confirm delete")) {
++                gallery_delete(b, e);
++                ImGui::EndChild();
++                ImGui::End();
++                return;
++            }
++            ImGui::SameLine();
++            if (ImGui::Button("Cancel")) b->gallery_confirm_delete = false;
++        }
++        if (SDL_Texture* tex = gallery_texture(b, e)) {
++            const ImVec2 avail = ImGui::GetContentRegionAvail();
++            float w = avail.x;
++            float h = e.tex_w > 0 ? w * float(e.tex_h) / float(e.tex_w) : w;
++            if (h > avail.y && avail.y > 0) {
++                h = avail.y;
++                w = e.tex_h > 0 ? h * float(e.tex_w) / float(e.tex_h) : h;
++            }
++            ImGui::Image(reinterpret_cast<ImTextureID>(tex), ImVec2(w, h));
++        } else {
++            ImGui::TextWrapped("(preview unavailable)");
++        }
++    }
++    ImGui::EndChild();
++    ImGui::End();
++}
++#endif  // GBARECOMP_RUNTIME_UI
++
+ void draw_host_chrome(Backend* b, HostOverlay& ov, bool menu_open) {
      if (menu_open) return;
      draw_fps(b, ov);
++    draw_toast(b, ov);
      if (b->host_overlay) b->host_overlay(&ov);
 +    // While editing, Menu is just another draggable control and DONE/RESET
 +    // (drawn with the pad) must stay on top of it, matching their hit-test
 +    // priority; in play Menu stays above the pad so it is never buried.
-+    if (b->pad_editing) draw_menu_button(b, ov);
++    if (b->pad_editing) { draw_menu_button(b, ov); draw_shot_button(b, ov); }
      draw_touch_pad(b, ov);
      draw_pad_toggle(b, ov);
 -    draw_menu_button(b, ov);
-+    if (!b->pad_editing) draw_menu_button(b, ov);
++    if (!b->pad_editing) { draw_shot_button(b, ov); draw_menu_button(b, ov); }
      draw_engine_long_press(b, ov);
  }
  
-@@ -1498,6 +1588,24 @@ void render_host_layers(Backend* b) {
+@@ -1473,8 +1981,13 @@ void render_host_layers(Backend* b) {
+ #endif
+     const bool chrome = !menu_open &&
+         (b->host_overlay || b->fps_readout || (b->pad_visible && b->touch_controls) ||
++         (!b->toast.empty() && SDL_GetTicks() <= b->toast_until) ||
+          pad_toggle_available(b) || touch_input_enabled(b));
++#if defined(GBARECOMP_RUNTIME_UI)
++    if (!chrome && !menu_open && !b->gallery_open) return;
++#else
+     if (!chrome && !menu_open) return;
++#endif
+ 
+     // Native GBA presentation uses a 240x160 SDL logical size. Host chrome
+     // renders into the full drawable, then the exact game state is restored.
+@@ -1498,10 +2011,29 @@ void render_host_layers(Backend* b) {
          ImGui::SetCurrentContext(b->runtime_imgui_context);
          ImGui_ImplSDLRenderer2_NewFrame();
          ImGui_ImplSDL2_NewFrame();
@@ -1078,7 +2005,12 @@ index 55be916..ed820e4 100644
          ImGui::NewFrame();
          ImGuiOverlay ov(b, ImGui::GetBackgroundDrawList(), now);
          draw_host_chrome(b, ov, menu_open);
-@@ -1533,6 +1641,11 @@ void render_host_layers(Backend* b) {
+         if (menu_open) recomp_runtime_ui_render_imgui(b->runtime_ui);
++        draw_gallery(b);  // on top of the menu it was opened from
+         ImGui::Render();
+         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), b->renderer);
+     } else
+@@ -1533,6 +2065,11 @@ void render_host_layers(Backend* b) {
  PresentationLayout current_presentation_layout(Backend* b, int* out_w, int* out_h) {
      int drawable_w = 0;
      int drawable_h = 0;
@@ -1090,7 +2022,7 @@ index 55be916..ed820e4 100644
  #if defined(__ANDROID__)
      if (SDL_GetRendererOutputSize(b->renderer, &drawable_w, &drawable_h) != 0 ||
          drawable_w <= 0 || drawable_h <= 0) {
-@@ -1543,55 +1656,45 @@ PresentationLayout current_presentation_layout(Backend* b, int* out_w, int* out_
+@@ -1543,55 +2080,45 @@ PresentationLayout current_presentation_layout(Backend* b, int* out_w, int* out_
      // for input mapping; reserving fixed side rails shrinks pad-only games
      // even when the player uses a controller or hides the pad.
      PresentationLayout layout = compute_adaptive_presentation_layout(
@@ -1175,7 +2107,7 @@ index 55be916..ed820e4 100644
  #endif
      if (explicit_destination && b->anchor_top && drawable_h > drawable_w &&
          layout.height > 0 && layout.height < drawable_h) {
-@@ -1609,6 +1712,7 @@ void publish_touch_presentation(Backend* b) {
+@@ -1609,6 +2136,7 @@ void publish_touch_presentation(Backend* b) {
      p.layout = b->last_layout;
      p.view_width = b->base_w;
      p.view_height = b->base_h;
@@ -1183,7 +2115,28 @@ index 55be916..ed820e4 100644
      p.extra_left = b->margin_left;
      p.extra_right = b->margin_right;
      p.extra_top = b->margin_top;
-@@ -1935,10 +2039,19 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
+@@ -1684,6 +2212,20 @@ void runtime_ui_toggle(RecompRuntimeUi* ui) {
+ bool runtime_ui_event(Backend* b, const SDL_Event& e) {
+     RecompRuntimeUi* ui = b->runtime_ui;
+     if (!ui) return false;
++    // Screenshot gallery on top: ImGui already saw the event (pump order);
++    // swallow it here so neither the menu behind nor the game reacts.
++    // Quit/close still pass through.
++    if (b->gallery_open) {
++        if (e.type == SDL_KEYDOWN &&
++            e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
++            b->gallery_open = false;
++            gallery_clear(b);
++            return true;
++        }
++        return e.type != SDL_QUIT &&
++               !(e.type == SDL_WINDOWEVENT &&
++                 e.window.event == SDL_WINDOWEVENT_CLOSE);
++    }
+     // From a controller the menu opens and closes with a stick click (L3/R3,
+     // which GBA games have no use for) or the Select+Start chord, for
+     // handhelds whose Guide/Home button belongs to the system. Start also
+@@ -1935,10 +2477,19 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
          if (cw > 0 && ch > 0) { win_w = cw; win_h = ch; }
      }
      const bool hidden_window = capturing || (hidden_env && *hidden_env && *hidden_env != '0');
@@ -1203,7 +2156,7 @@ index 55be916..ed820e4 100644
  #if defined(__ANDROID__)
      // SDLActivity maps this hint (plus RESIZABLE) onto the Activity's
      // requested orientation; "any" becomes a full-sensor, live-rotating app.
-@@ -1978,6 +2091,42 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
+@@ -1978,6 +2529,42 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
      }
  #if defined(__ANDROID__)
      b->fullscreen = 1;
@@ -1246,7 +2199,7 @@ index 55be916..ed820e4 100644
  #endif
      {
          // Physical density for touch targets and gesture thresholds.
-@@ -2125,17 +2274,18 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
+@@ -2125,17 +2712,18 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
      SDL_RenderSetLogicalSize(b->renderer, 0, 0);
      SDL_SetRenderDrawColor(b->renderer, 0, 0, 0, 255);
  #else
@@ -1276,7 +2229,7 @@ index 55be916..ed820e4 100644
  #endif
  
  #if defined(GBARECOMP_NATIVE_PRESENTATION)
-@@ -2240,7 +2390,10 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
+@@ -2240,7 +2828,10 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
              cfg.channels    = 2;
              cfg.source_rate = 65536.0;                 // re-tuned on the first rate-tagged block
              cfg.host_rate   = static_cast<double>(got.freq);
@@ -1288,7 +2241,7 @@ index 55be916..ed820e4 100644
              cfg.preroll_ms  = 250.0;                    // boot pre-roll: hide the cold-start
                                                          // recomp warm-up hitch (drains to target)
              if (rab_init(&b->bridge, &cfg) == 0) b->bridge_ready = true;
-@@ -2639,11 +2792,10 @@ bool HostWindow::set_surface_size(int base_w, int base_h) {
+@@ -2639,11 +3230,10 @@ bool HostWindow::set_surface_size(int base_w, int base_h) {
      // A live Display choice can cross between SDL's native logical viewport
      // and the explicit wide destination. Reset both coordinate systems, or
      // Native -> 16:9 draws drawable coordinates through the old 240x160 scale.
@@ -1304,7 +2257,34 @@ index 55be916..ed820e4 100644
  #endif
      if (b->color_lut && !b->color_lut->is_passthrough())
          b->graded_fb.resize(static_cast<std::size_t>(base_w) * base_h * 3u);
-@@ -2892,35 +3044,54 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
+@@ -2779,6 +3369,26 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
+     if (!rgb888 && !frame_texture) return;
+     if (!sampled_w) sampled_w = unsigned(b->base_w);
+     if (!sampled_h) sampled_h = unsigned(b->base_h);
++    {
++        // Game render resolution for the FPS readout: the sampled
++        // framebuffer (native 240x160; presentation supersampling or the
++        // HD/z-buffer layer at Nx -> 240*N x 160*N), minus the widescreen
++        // crop rows (240x135 visible at 1x). Window/screen size never
++        // enters here.
++        const int crop = std::clamp(b->crop_top_rows, 0,
++                                    std::max(0, b->base_h - 1));
++        const int render_w = int(sampled_w);
++        const int render_h = int(sampled_h) -
++            (b->base_h > 0 ? int(sampled_h) * crop / b->base_h : 0);
++        if (render_w != b->render_w || render_h != b->render_h) {
++            b->render_w = render_w;
++            b->render_h = render_h;
++            std::fprintf(stderr,
++                         "[vrally3] render resolution %dx%d "
++                         "(sampled %ux%u crop %d)\n",
++                         render_w, render_h, sampled_w, sampled_h, crop);
++        }
++    }
+ #if defined(GBARECOMP_ENABLE_HQ2X)
+     const unsigned hqx_factor = hqx_scale();
+     if (rgb888 && hqx_factor) {
+@@ -2892,35 +3502,54 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
          const PadLayout p = compute_pad_layout(b);
          std::fprintf(stderr,
                       "host_window: pad insets=%d,%d,%d,%d dpad=%.0f,%.0f r=%.0f "
@@ -1374,7 +2354,7 @@ index 55be916..ed820e4 100644
          int logical_w = 0, logical_h = 0;
          SDL_RenderGetLogicalSize(b->renderer, &logical_w, &logical_h);
          SDL_RenderSetLogicalSize(b->renderer, 0, 0);
-@@ -2928,9 +3099,9 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
+@@ -2928,9 +3557,9 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
          SDL_SetRenderDrawBlendMode(b->renderer, SDL_BLENDMODE_BLEND);
          SDL_SetRenderDrawColor(b->renderer, 0, 0, 0,
              static_cast<Uint8>(b->scanline_strength * 255 / 100));
@@ -1387,7 +2367,146 @@ index 55be916..ed820e4 100644
              const SDL_Rect band{layout.x, top, layout.width, bottom - top};
              SDL_RenderFillRect(b->renderer, &band);
          }
-@@ -2994,6 +3165,24 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
+@@ -2966,6 +3595,112 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
+         }
+         gbarecomp::capture::on_frame(rgb.empty() ? nullptr : rgb.data(), ow, oh);
+     }
++    // Player screenshot: PrintScreen/F12 or runtime-menu request. PNG in
++    // <config dir>/screenshots/ (Android: app files/screenshots), toast
++    // confirms. VRALLY_SCREENSHOT_TEST=1 fires once for host verification.
++    ++b->presents_total;
++    {
++        static const bool shot_test = [] {
++            const char* e = std::getenv("VRALLY_SCREENSHOT_TEST");
++            return e && e[0] == '1';
++        }();
++        // VRALLY_SHOT_TOUCH_TEST=tap|edit: host verification of the
++        // screenshot touch button through the real finger path. tap pushes
++        // a finger down/up on the button centre; edit enters the layout
++        // editor and drags it, which must move it without capturing.
++        static const std::string shot_touch_test = [] {
++            const char* e = std::getenv("VRALLY_SHOT_TOUCH_TEST");
++            return e ? std::string(e) : std::string();
++        }();
++        if (!shot_touch_test.empty() && b->presents_total == 300 &&
++            b->last_drawable_w > 0 && b->last_drawable_h > 0) {
++            const PadLayout pad = compute_pad_layout(b);
++            auto push_finger = [&](Uint32 type, float x, float y) {
++                SDL_Event ev{};
++                ev.type = type;
++                ev.tfinger.touchId = 1;
++                ev.tfinger.fingerId = 77;
++                ev.tfinger.x = x / static_cast<float>(b->last_drawable_w);
++                ev.tfinger.y = y / static_cast<float>(b->last_drawable_h);
++                ev.tfinger.pressure = type == SDL_FINGERUP ? 0.0f : 1.0f;
++                SDL_PushEvent(&ev);
++            };
++            if (shot_touch_test == "edit") {
++                b->pad_visible = true;
++                b->pad_editing = true;
++                push_finger(SDL_FINGERDOWN, pad.shot.x, pad.shot.y);
++                push_finger(SDL_FINGERMOTION, pad.shot.x - 60.0f,
++                            pad.shot.y + 40.0f);
++                push_finger(SDL_FINGERUP, pad.shot.x - 60.0f,
++                            pad.shot.y + 40.0f);
++            } else {
++                push_finger(SDL_FINGERDOWN, pad.shot.x, pad.shot.y);
++                push_finger(SDL_FINGERUP, pad.shot.x, pad.shot.y);
++            }
++            std::fprintf(stderr, "[vrally3] shot touch test %s at %.0f,%.0f\n",
++                         shot_touch_test.c_str(), pad.shot.x, pad.shot.y);
++            std::fflush(stderr);
++        }
++        if (gbarecomp::capture::consume_screenshot_request() ||
++            (shot_test && b->presents_total == 300)) {
++            int ow = 0, oh = 0;
++            std::vector<uint8_t> rgb;
++            if (SDL_GetRendererOutputSize(b->renderer, &ow, &oh) == 0 &&
++                ow > 0 && oh > 0) {
++                rgb.resize(std::size_t(ow) * std::size_t(oh) * 3u);
++                if (SDL_RenderReadPixels(b->renderer, nullptr,
++                                         SDL_PIXELFORMAT_RGB24, rgb.data(),
++                                         ow * 3) != 0)
++                    rgb.clear();
++            }
++            bool ok = false;
++            std::string path;
++            if (!rgb.empty()) {
++                const std::filesystem::path dir = screenshots_dir(b);
++                std::error_code ec;
++                std::filesystem::create_directories(dir, ec);
++                char stamp[32];
++                const std::time_t now = std::time(nullptr);
++                std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S",
++                              std::localtime(&now));
++                std::filesystem::path file =
++                    dir / ("vrally3-" + std::string(stamp) + ".png");
++                for (int n = 1; std::filesystem::exists(file, ec); ++n)
++                    file = dir / ("vrally3-" + std::string(stamp) + "-" +
++                                  std::to_string(n) + ".png");
++                path = file.string();
++                ok = gbarecomp::capture::write_png(path, rgb.data(),
++                                                   uint32_t(ow), uint32_t(oh));
++            }
++            b->shot_hide_next = false;
++            b->toast = ok ? "Screenshot saved: " + path
++                          : "Screenshot failed";
++            b->toast_until = SDL_GetTicks() + 3000;
++            std::fprintf(stderr, "[vrally3] screenshot %s %s\n",
++                         ok ? "saved" : "FAILED", path.c_str());
++        }
++    }
++#if defined(GBARECOMP_RUNTIME_UI)
++    // Screenshot gallery: runtime-menu request opens the overlay next
++    // frame. VRALLY_GALLERY_TEST=open|export|delete drives it once for
++    // host verification (with VRALLY_SCREENSHOT_TEST=1 for the capture).
++    {
++        static const std::string gallery_test = [] {
++            const char* e = std::getenv("VRALLY_GALLERY_TEST");
++            return e ? std::string(e) : std::string();
++        }();
++        if (gbarecomp::capture::consume_gallery_request() ||
++            (!gallery_test.empty() && b->presents_total == 360))
++            gallery_open_overlay(b);
++        if (!gallery_test.empty() && b->gallery_open &&
++            b->presents_total == 420 && !b->gallery.empty()) {
++            if (gallery_test == "export")
++                gallery_export(b, b->gallery.front());
++            else if (gallery_test == "delete")
++                gallery_delete(b, b->gallery.front());
++        }
++    }
++#endif
+     // MC-WS-002: time the present itself (vsync blocks here — or doesn't)
+     // and stamp the DWM refresh counter into the cadence ring.
+     if (b->cadence.active()) {
+@@ -2978,6 +3713,14 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
+ 
+     // FPS readout (DisplayPerf hotkey): presents/sec, refreshed twice a
+     // second in the title bar; the base title is restored when toggled off.
++    // VRALLY_FPS_TEST=1 forces it on for host verification.
++    {
++        static const bool fps_test = [] {
++            const char* e = std::getenv("VRALLY_FPS_TEST");
++            return e && e[0] == '1';
++        }();
++        if (fps_test && !b->fps_readout) b->fps_readout = true;
++    }
+     if (b->fps_readout) {
+         ++b->fps_presents;
+         const Uint32 now = SDL_GetTicks();
+@@ -2986,7 +3729,9 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
+         if (span >= 500) {
+             b->fps_value = b->fps_presents * 1000.0 / span;
+             char buf[192];
+-            std::snprintf(buf, sizeof(buf), "%s — %.1f fps", b->title.c_str(), b->fps_value);
++            std::snprintf(buf, sizeof(buf), "%s - %.1f fps | render %dx%d",
++                          b->title.c_str(), b->fps_value, b->render_w,
++                          b->render_h);
+             SDL_SetWindowTitle(b->window, buf);
+             b->fps_window_start = now;
+             b->fps_presents = 0;
+@@ -2994,6 +3739,24 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
      }
  }
  
@@ -1412,7 +2531,7 @@ index 55be916..ed820e4 100644
  void HostWindow::load_input_config(const char* dir,
                                     bool assist_tools_default,
                                     int fast_forward_multiplier_default,
-@@ -3064,6 +3253,17 @@ void HostWindow::load_input_config(const char* dir,
+@@ -3064,6 +3827,17 @@ void HostWindow::load_input_config(const char* dir,
      if(!b->controller) for(int i=0;i<SDL_NumJoysticks();++i)
          if(open_game_controller(b,i))break;
  #endif
@@ -1430,7 +2549,7 @@ index 55be916..ed820e4 100644
  }
  
  bool HostWindow::assist_tools_enabled() const {
-@@ -3095,11 +3295,16 @@ void HostWindow::set_fullscreen(int mode) {
+@@ -3095,11 +3869,16 @@ void HostWindow::set_fullscreen(int mode) {
                              : 0;
      if (SDL_SetWindowFullscreen(b->window, flag) == 0) {
          b->fullscreen = mode;
@@ -1447,7 +2566,7 @@ index 55be916..ed820e4 100644
      }
  }
  
-@@ -3121,6 +3326,7 @@ void HostWindow::adjust_scale(int delta) {
+@@ -3121,6 +3900,7 @@ void HostWindow::adjust_scale(int delta) {
      if (s > 8) s = 8;
      if (s == b->scale) return;
      b->scale = s;
@@ -1455,7 +2574,7 @@ index 55be916..ed820e4 100644
      SDL_SetWindowSize(b->window, b->base_w * s, b->base_h * s);
      SDL_SetWindowPosition(b->window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
  }
-@@ -3131,6 +3337,7 @@ void HostWindow::set_volume(int pct) {
+@@ -3131,6 +3911,7 @@ void HostWindow::set_volume(int pct) {
      if (pct < 0) pct = 0;
      if (pct > 100) pct = 100;
      b->volume = pct;
@@ -1463,7 +2582,7 @@ index 55be916..ed820e4 100644
  }
  
  int HostWindow::volume() const {
-@@ -3151,6 +3358,9 @@ void HostWindow::set_linear_filter(bool enabled) {
+@@ -3151,6 +3932,9 @@ void HostWindow::set_linear_filter(bool enabled) {
          rp_sdl2_reset_sharp(b->presentation);
      }
      b->linear_filter = enabled;
@@ -1473,7 +2592,7 @@ index 55be916..ed820e4 100644
  #if SDL_VERSION_ATLEAST(2, 0, 12)
      rp_sdl2_set_linear(b->presentation, enabled && !b->integer_scale);
  #endif
-@@ -3169,9 +3379,9 @@ void HostWindow::set_integer_scale(bool enabled) {
+@@ -3169,9 +3953,9 @@ void HostWindow::set_integer_scale(bool enabled) {
  #endif
      save_presentation_settings(b->launcher_config_path, b->integer_scale, b->scanlines, b->scanline_strength);
  #if !defined(__ANDROID__)
@@ -1485,7 +2604,7 @@ index 55be916..ed820e4 100644
  #endif
  }
  
-@@ -3199,6 +3409,7 @@ void HostWindow::set_audio_enabled(bool enabled) {
+@@ -3199,6 +3983,7 @@ void HostWindow::set_audio_enabled(bool enabled) {
      if (!open_ || !impl_) return;
      auto* b = static_cast<Backend*>(impl_);
      if (b->audio_dev) SDL_PauseAudioDevice(b->audio_dev, enabled ? 0 : 1);
@@ -1493,7 +2612,7 @@ index 55be916..ed820e4 100644
  }
  
  bool HostWindow::audio_enabled() const {
-@@ -3212,14 +3423,11 @@ void HostWindow::set_resize_driven_view(bool enabled) {
+@@ -3212,14 +3997,11 @@ void HostWindow::set_resize_driven_view(bool enabled) {
      auto* b = static_cast<Backend*>(impl_);
      b->resize_driven_view = enabled;
  #if !defined(__ANDROID__)
@@ -1512,7 +2631,7 @@ index 55be916..ed820e4 100644
  }
  
  #if defined(GBARECOMP_RUNTIME_UI)
-@@ -3289,6 +3497,30 @@ void HostWindow::set_touch_config_dir(const char* dir) {
+@@ -3289,6 +4071,38 @@ void HostWindow::set_touch_config_dir(const char* dir) {
          } else if (SDL_strcasecmp(key, "toggle_y") == 0) {
              b->toggle_fy = std::clamp(static_cast<float>(std::atof(val)), 0.0f, 1.0f);
              b->toggle_pos_saved = true;
@@ -1526,6 +2645,14 @@ index 55be916..ed820e4 100644
 +        } else if (SDL_strcasecmp(key, "pad_menu_y") == 0) {
 +            b->pad_fy[7] = std::clamp(static_cast<float>(std::atof(val)), 0.0f, 1.0f);
 +            b->pad_menu_saved = true;
++        } else if (SDL_strcasecmp(key, "screenshot_button") == 0) {
++            b->shot_button = std::atoi(val) != 0;
++        } else if (SDL_strcasecmp(key, "pad_shot_x") == 0) {
++            b->pad_fx[8] = std::clamp(static_cast<float>(std::atof(val)), 0.0f, 1.0f);
++            b->pad_shot_saved = true;
++        } else if (SDL_strcasecmp(key, "pad_shot_y") == 0) {
++            b->pad_fy[8] = std::clamp(static_cast<float>(std::atof(val)), 0.0f, 1.0f);
++            b->pad_shot_saved = true;
 +        } else {
 +            static const char* names[7] = {"dpad","a","b","l","r","select","start"};
 +            for (int i = 0; i < 7; ++i) {
@@ -1543,7 +2670,7 @@ index 55be916..ed820e4 100644
          }
      });
      ini_scan_section((b->touch_config_dir + "/config.ini").c_str(), "Audio",
-@@ -3340,6 +3572,33 @@ void HostWindow::set_touch_pad_visible(bool visible) {
+@@ -3340,6 +4154,49 @@ void HostWindow::set_touch_pad_visible(bool visible) {
      std::fflush(stderr);
  }
  
@@ -1573,11 +2700,27 @@ index 55be916..ed820e4 100644
 +    b->pad_opacity_pct = std::clamp(pct, 30, 100);
 +    save_touch_config(b);
 +}
++bool HostWindow::screenshot_button() const {
++    return open_ && impl_ &&
++           static_cast<const Backend*>(impl_)->shot_button;
++}
++void HostWindow::set_screenshot_button(bool enabled) {
++    if (!open_ || !impl_) return;
++    auto* b = static_cast<Backend*>(impl_);
++    b->shot_button = enabled;
++    if (!enabled)
++        for (auto& t : b->touches)
++            if (t.active && t.shot) t.shot = false;
++    save_touch_config(b);
++    std::fprintf(stderr, "host_window: screenshot touch button %s\n",
++                 enabled ? "shown" : "hidden");
++    std::fflush(stderr);
++}
 +
  void HostWindow::set_view_margins(std::uint32_t left, std::uint32_t right,
                                    std::uint32_t top, std::uint32_t bottom) {
      if (!open_ || !impl_) return;
-@@ -3370,6 +3629,11 @@ void HostWindow::set_scene_presentation(bool anchor_top, bool black_bars) {
+@@ -3370,6 +4227,11 @@ void HostWindow::set_scene_presentation(bool anchor_top, bool black_bars) {
      if (open_ && impl_) static_cast<Backend*>(impl_)->black_bars = black_bars;
  }
  
@@ -1589,7 +2732,7 @@ index 55be916..ed820e4 100644
  bool HostWindow::wait_for_foreground() {
      if (!open_ || !impl_) return false;
      auto* b = static_cast<Backend*>(impl_);
-@@ -3440,6 +3704,7 @@ void HostWindow::set_fps_readout(bool on) {
+@@ -3440,6 +4302,7 @@ void HostWindow::set_fps_readout(bool on) {
      auto* b = static_cast<Backend*>(impl_);
      if (b->fps_readout == on) return;
      b->fps_readout = on;
@@ -1597,7 +2740,7 @@ index 55be916..ed820e4 100644
      b->fps_window_start = 0;
      b->fps_presents = 0;
      b->fps_value = 0.0;
-@@ -3557,6 +3822,10 @@ HostWindow::Events HostWindow::pump() {
+@@ -3557,6 +4420,10 @@ HostWindow::Events HostWindow::pump() {
                  te.in_view = presentation_point_to_logical(
                      b->last_layout, b->base_w, b->base_h, px, py,
                      &te.view_x, &te.view_y);
@@ -1608,7 +2751,7 @@ index 55be916..ed820e4 100644
                  TouchHub::instance().submit(te);
              };
              const PadLayout pad = compute_pad_layout(b);
-@@ -3565,8 +3834,71 @@ HostWindow::Events HostWindow::pump() {
+@@ -3565,8 +4432,79 @@ HostWindow::Events HostWindow::pump() {
                      touch->x = touch->start_x = px;
                      touch->y = touch->start_y = py;
                      const uint16_t buttons =
@@ -1624,6 +2767,7 @@ index 55be916..ed820e4 100644
 +                        if (pad.edit_reset.contains(px, py)) {
 +                            b->pad_layout_saved = false;
 +                            b->pad_menu_saved = false;
++                            b->pad_shot_saved = false;
 +                            b->pad_scale_pct = 100;
 +                            b->pad_opacity_pct = 100;
 +                            save_touch_config(b);
@@ -1637,17 +2781,22 @@ index 55be916..ed820e4 100644
 +                        // here can never open the menu instead. Each finger
 +                        // keeps its own edit_control, so Menu and a game
 +                        // button can be dragged at the same time.
-+                        const float centres[8][2] = {
++                        const float centres[9][2] = {
 +                            {pad.dpad.x, pad.dpad.y}, {pad.a.x, pad.a.y},
 +                            {pad.b.x, pad.b.y},
 +                            {pad.l.x + pad.l.w * 0.5f, pad.l.y + pad.l.h * 0.5f},
 +                            {pad.r.x + pad.r.w * 0.5f, pad.r.y + pad.r.h * 0.5f},
 +                            {pad.select.x + pad.select.w * 0.5f, pad.select.y + pad.select.h * 0.5f},
 +                            {pad.start.x + pad.start.w * 0.5f, pad.start.y + pad.start.h * 0.5f},
-+                            {pad.menu.x + pad.menu.w * 0.5f, pad.menu.y + pad.menu.h * 0.5f}};
-+                        const int pickable = menu_button_available(b) ? 8 : 7;
++                            {pad.menu.x + pad.menu.w * 0.5f, pad.menu.y + pad.menu.h * 0.5f},
++                            {pad.shot.x, pad.shot.y}};
++                        // Menu (7) only when drawn; the camera button (8)
++                        // is always pickable here so it can be placed even
++                        // while its toggle is off. Dragging it in the editor
++                        // never takes a screenshot.
 +                        int best = -1; float best_d = 18.0f * b->px_per_mm;
-+                        for (int i = 0; i < pickable; ++i) {
++                        for (int i = 0; i < 9; ++i) {
++                            if (i == 7 && !menu_button_available(b)) continue;
 +                            const float dx = px - centres[i][0], dy = py - centres[i][1];
 +                            const float d = std::sqrt(dx * dx + dy * dy);
 +                            if (d < best_d) { best_d = d; best = i; }
@@ -1657,19 +2806,21 @@ index 55be916..ed820e4 100644
 +                            // to make persistent: the 7 game controls as a
 +                            // group, Menu on its own (see pad_menu_saved).
 +                            if ((best == 7 && !b->pad_menu_saved) ||
-+                                (best != 7 && !b->pad_layout_saved)) {
++                                (best == 8 && !b->pad_shot_saved) ||
++                                (best < 7 && !b->pad_layout_saved)) {
 +                                const auto& in = b->safe_insets;
 +                                const float l = static_cast<float>(in.left);
 +                                const float t = static_cast<float>(in.top);
 +                                const float w = std::max(1.0f, b->last_drawable_w - l - in.right);
 +                                const float h = std::max(1.0f, b->last_drawable_h - t - in.bottom);
-+                                const int first = best == 7 ? 7 : 0;
-+                                const int last = best == 7 ? 8 : 7;
++                                const int first = best >= 7 ? best : 0;
++                                const int last = best >= 7 ? best + 1 : 7;
 +                                for (int i = first; i < last; ++i) {
 +                                    b->pad_fx[i] = (centres[i][0] - l) / w;
 +                                    b->pad_fy[i] = (centres[i][1] - t) / h;
 +                                }
 +                                if (best == 7) b->pad_menu_saved = true;
++                                else if (best == 8) b->pad_shot_saved = true;
 +                                else b->pad_layout_saved = true;
 +                            }
 +                            touch->edit_control = best;
@@ -1681,7 +2832,31 @@ index 55be916..ed820e4 100644
  #if defined(GBARECOMP_RUNTIME_UI)
                      if (menu_button_available(b) && pad.menu.contains(px, py)) {
                          // This finger belongs to Settings, never to the guest.
-@@ -3593,9 +3925,20 @@ HostWindow::Events HostWindow::pump() {
+@@ -3575,6 +4513,23 @@ HostWindow::Events HostWindow::pump() {
+                         continue;
+                     }
+ #endif
++                    // Screenshot button: claims its finger before the pad
++                    // so a tap can never also press a game button, and
++                    // fires on touch-down like a camera shutter. The
++                    // button hides for the present that writes the PNG.
++                    const float shot_dx = px - pad.shot.x;
++                    const float shot_dy = py - pad.shot.y;
++                    const float shot_reach = pad.shot.r * 1.15f;
++                    if (b->shot_button && b->touch_controls &&
++                        shot_dx * shot_dx + shot_dy * shot_dy <=
++                            shot_reach * shot_reach) {
++                        touch->shot = true;
++                        b->shot_hide_next = true;
++                        gbarecomp::capture::request_screenshot();
++                        std::fprintf(stderr,
++                                     "host_window: screenshot touch button tap\n");
++                        std::fflush(stderr);
++                    } else
+                     // The toggle wins over the pad so it can never be buried
+                     // under a button (it is small and player-movable).
+                     if (pad_toggle_available(b) &&
+@@ -3593,9 +4548,20 @@ HostWindow::Events HostWindow::pump() {
              } else if (auto* touch = find_touch(b, e.tfinger.fingerId)) {
                  touch->x = px;
                  touch->y = py;
@@ -1704,7 +2879,7 @@ index 55be916..ed820e4 100644
                          ? pad_buttons_at(pad, px, py, b->px_per_mm) : 0;
                  } else if (touch->routed) {
                      route(e.type == SDL_FINGERUP ? TouchPhase::Up : TouchPhase::Move);
-@@ -3643,6 +3986,10 @@ HostWindow::Events HostWindow::pump() {
+@@ -3643,6 +4609,10 @@ HostWindow::Events HostWindow::pump() {
              g.start_in_view = presentation_point_to_logical(
                  b->last_layout, b->base_w, b->base_h, g.drawable_x, g.drawable_y,
                  &g.view_x, &g.view_y);
@@ -1715,7 +2890,24 @@ index 55be916..ed820e4 100644
              g.start_view_x = g.view_x;
              g.start_view_y = g.view_y;
              TouchHub::instance().submit_gesture(g);
-@@ -3942,17 +4289,27 @@ void HostWindow::set_touch_config_dir(const char* /*dir*/) {}
+@@ -3663,6 +4633,8 @@ HostWindow::Events HostWindow::pump() {
+             Uint16 mods = e.key.keysym.mod;
+             if (sym == SDLK_ESCAPE) {
+                 ev.quit = true;
++            } else if (sym == SDLK_F12) {
++                gbarecomp::capture::request_screenshot();
+             } else if (sym >= SDLK_F1 && sym <= SDLK_F9) {
+                 int slot = static_cast<int>(sym - SDLK_F1) + 1;
+                 if (mods & KMOD_SHIFT) ev.save_slot = slot;
+@@ -3686,6 +4658,7 @@ HostWindow::Events HostWindow::pump() {
+                         case HK_SOLAR_BRIGHTER: ev.solar_brighter = true;    break;
+                         case HK_SOLAR_DIMMER:   ev.solar_dimmer = true;      break;
+                         case HK_SOLAR_LIVE:     ev.solar_live = true;        break;
++                        case HK_SCREENSHOT:     gbarecomp::capture::request_screenshot(); break;
+                     }
+                 }
+             }
+@@ -3942,17 +4915,29 @@ void HostWindow::set_touch_config_dir(const char* /*dir*/) {}
  bool HostWindow::touch_controls_available() const { return false; }
  bool HostWindow::touch_pad_visible() const { return false; }
  void HostWindow::set_touch_pad_visible(bool /*visible*/) {}
@@ -1724,6 +2916,8 @@ index 55be916..ed820e4 100644
 +void HostWindow::set_pad_scale_pct(int) {}
 +int HostWindow::pad_opacity_pct() const { return 100; }
 +void HostWindow::set_pad_opacity_pct(int) {}
++bool HostWindow::screenshot_button() const { return false; }
++void HostWindow::set_screenshot_button(bool) {}
  void HostWindow::set_view_margins(std::uint32_t, std::uint32_t, std::uint32_t,
                                    std::uint32_t) {}
  void HostWindow::set_host_overlay(void (*)(HostOverlay*)) {}
@@ -1744,7 +2938,7 @@ index 55be916..ed820e4 100644
  bool HostWindow::assist_tools_enabled() const { return true; }
  int HostWindow::fast_forward_multiplier() const { return 4; }
 diff --git a/src/runtime/host_window.h b/src/runtime/host_window.h
-index 772d61c..f8516a5 100644
+index 772d61c..c6d5e86 100644
 --- a/src/runtime/host_window.h
 +++ b/src/runtime/host_window.h
 @@ -25,6 +25,7 @@
@@ -1755,7 +2949,7 @@ index 772d61c..f8516a5 100644
  #include <vector>
  #include "gba_high_resolution.h"
  
-@@ -142,6 +143,11 @@ public:
+@@ -142,6 +143,13 @@ public:
      bool touch_controls_available() const;
      bool touch_pad_visible() const;
      void set_touch_pad_visible(bool visible);
@@ -1764,10 +2958,12 @@ index 772d61c..f8516a5 100644
 +    void set_pad_scale_pct(int pct);
 +    int pad_opacity_pct() const;
 +    void set_pad_opacity_pct(int pct);
++    bool screenshot_button() const;
++    void set_screenshot_button(bool enabled);
      // Logical view margins inside the surface (for touch/overlay mapping).
      void set_view_margins(std::uint32_t left, std::uint32_t right,
                            std::uint32_t top, std::uint32_t bottom);
-@@ -154,6 +160,10 @@ public:
+@@ -154,6 +162,10 @@ public:
      void set_presentation_anchor_top(bool anchor_top);
      // Per-scene framing requested by game consumers; platform black bars stay black.
      void set_scene_presentation(bool anchor_top, bool black_bars);
@@ -1778,7 +2974,7 @@ index 772d61c..f8516a5 100644
      // Orientation policy for rotating platforms: 0 landscape, 1 portrait,
      // 2 any. Must be set BEFORE open(); ignored on desktop.
      void set_orientation_policy(int policy) { orientation_policy_ = policy; }
-@@ -167,6 +177,10 @@ public:
+@@ -167,6 +179,10 @@ public:
      void haptic_pulse(int duration_ms, float strength);
  
      void set_fps_readout(bool on);      // presents-per-second in the title bar
@@ -1977,7 +3173,7 @@ index e9b043e..9f667ad 100644
  
  } // namespace gbarecomp
 diff --git a/src/runtime/runtime.cpp b/src/runtime/runtime.cpp
-index c166c21..085974e 100644
+index c166c21..597fadc 100644
 --- a/src/runtime/runtime.cpp
 +++ b/src/runtime/runtime.cpp
 @@ -215,6 +215,7 @@ struct Args {
@@ -1996,7 +3192,7 @@ index c166c21..085974e 100644
      int view_mode = RECOMP_RUNTIME_UI_VIEW_NATIVE;
      bool view_mode_dirty = false;
      // Menu-driven state slots, drained by the main loop alongside the
-@@ -329,6 +331,10 @@ int runtime_ui_get(void* opaque, const RecompRuntimeUiItem* item, int* out) {
+@@ -329,6 +331,12 @@ int runtime_ui_get(void* opaque, const RecompRuntimeUiItem* item, int* out) {
      else if (std::strcmp(item->key, GBARECOMP_UI_KEY_FPS) == 0) *out = c->window->fps_readout();
      else if (std::strcmp(item->key, kTouchControlsUiKey) == 0)
          return touch_controls_ui_get(c->window, out);
@@ -2004,10 +3200,12 @@ index c166c21..085974e 100644
 +        *out = c->window->pad_scale_pct();
 +    else if (std::strcmp(item->key, kTouchOpacityUiKey) == 0)
 +        *out = c->window->pad_opacity_pct();
++    else if (std::strcmp(item->key, kTouchShotUiKey) == 0)
++        *out = c->window->screenshot_button() ? 1 : 0;
      else if (std::strcmp(item->key, GBARECOMP_UI_KEY_AUDIO_ENHANCED) == 0 && c->audio)
          *out = c->audio->shadow_enabled();
      else if (std::strcmp(item->key, GBARECOMP_UI_KEY_ASSIST_ENABLED) == 0)
-@@ -357,8 +363,11 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
+@@ -357,8 +365,11 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
      else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_VIEW_MODE) == 0) {
          c->view_mode = value;
          c->view_mode_dirty = true;
@@ -2021,7 +3219,7 @@ index c166c21..085974e 100644
      else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_LINEAR_FILTER) == 0)
          c->window->set_linear_filter(value != 0);
      else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_INTEGER_SCALE) == 0)
-@@ -371,12 +380,19 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
+@@ -371,12 +382,21 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
          c->window->set_audio_enabled(value != 0);
      else if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_VOLUME) == 0)
          c->window->set_volume(value);
@@ -2039,10 +3237,12 @@ index c166c21..085974e 100644
 +        c->window->set_pad_scale_pct(value);
 +    else if (std::strcmp(item->key, kTouchOpacityUiKey) == 0)
 +        c->window->set_pad_opacity_pct(value);
++    else if (std::strcmp(item->key, kTouchShotUiKey) == 0)
++        c->window->set_screenshot_button(value != 0);
      else if (std::strcmp(item->key, GBARECOMP_UI_KEY_AUDIO_ENHANCED) == 0 && c->audio) {
          runtime_mmio_catch_up();
          c->audio->set_shadow_enabled(value != 0);
-@@ -386,16 +402,25 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
+@@ -386,16 +406,25 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
      else if (std::strcmp(item->key, GBARECOMP_UI_KEY_ASSIST_ENABLED) == 0) {
          c->assist_tools_enabled = value != 0;
          if (!c->assist_tools_enabled) c->fast_forward_latched = false;
@@ -2070,7 +3270,7 @@ index c166c21..085974e 100644
  #endif
      else if (c->opts && c->opts->ui_set) return c->opts->ui_set(item->key, value);
      else return 0;
-@@ -438,6 +463,11 @@ int runtime_ui_action(void* opaque, const RecompRuntimeUiItem* item) {
+@@ -438,6 +467,11 @@ int runtime_ui_action(void* opaque, const RecompRuntimeUiItem* item) {
          recomp_runtime_ui_close(c->ui);
          return 1;
      }
@@ -2082,7 +3282,7 @@ index c166c21..085974e 100644
      if (c->opts && c->opts->ui_action) return c->opts->ui_action(item->key);
      return 0;
  }
-@@ -1174,6 +1204,7 @@ bool parse_cli(int argc, char** argv, Args* args, std::string* err) {
+@@ -1174,6 +1208,7 @@ bool parse_cli(int argc, char** argv, Args* args, std::string* err) {
          if (s == "--volume") {
              const char* v = need_value("--volume");
              if (!v) return false;
@@ -2090,7 +3290,7 @@ index c166c21..085974e 100644
              if (!parse_int(v, &args->volume) || args->volume < 0 || args->volume > 100) {
                  if (err) *err = "invalid --volume value (expected 0..100)";
                  return false;
-@@ -1849,11 +1880,28 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -1849,11 +1884,28 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
  #if defined(GBARECOMP_DEFERRED_HD_EXPERIMENT) && !defined(GBARECOMP_GPU_HD_EXPERIMENT)
      ppu.set_deferred_hd_rendering(true);
  #endif
@@ -2121,7 +3321,7 @@ index c166c21..085974e 100644
      if (bios.loaded()) bus.set_bios(&bios);
      else bus.enable_native_bios();
      bus.request_audio_shadow(args.audio_shadow);  // [audio].shadow default; env can override
-@@ -2003,8 +2051,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -2003,8 +2055,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
  #if defined(GBARECOMP_RUNTIME_UI)
      RuntimeUiContext runtime_ui_context;
      runtime_ui_context.opts = &opts;
@@ -2136,7 +3336,7 @@ index c166c21..085974e 100644
      runtime_ui_context.view_mode = resize_view_enabled
          ? RECOMP_RUNTIME_UI_VIEW_ADAPTIVE
          : args.view_width > 240 ? RECOMP_RUNTIME_UI_VIEW_FIXED_16_9
-@@ -3427,7 +3480,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -3427,7 +3484,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
  #endif
  #endif
      auto present_live_frame = [&]() {
@@ -2146,7 +3346,7 @@ index c166c21..085974e 100644
  #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
          sync_native_draw();
          if (auto frame=ppu.native_draw_frame()) {
-@@ -3574,6 +3628,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -3574,6 +3632,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
          RunOptions::PresentationRequest request;
          if (opts.presentation_request) opts.presentation_request(&request);
          win.set_scene_presentation(request.anchor_top, request.black_bars);
@@ -2154,7 +3354,7 @@ index c166c21..085974e 100644
          if (!resize_view_enabled) return false;
          int drawable_w = 0;
          int drawable_h = 0;
-@@ -3701,6 +3756,18 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -3701,6 +3760,18 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                                    opts.assist_fast_forward_multiplier_default,
                                    opts.launcher_config_filename,
                                    opts.launcher_keybinds_filename);
@@ -2173,7 +3373,7 @@ index c166c21..085974e 100644
              win.configure_touch(opts.input_frame != nullptr,
                                  opts.touch_gesture_claims,
                                  opts.touch_pad_default, args.touch_emulation);
-@@ -3776,8 +3843,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -3776,8 +3847,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                           observe_port);
          }
          if (args.fullscreen) win.set_fullscreen(args.fullscreen);
@@ -2189,7 +3389,7 @@ index c166c21..085974e 100644
  #if defined(GBARECOMP_RUNTIME_UI)
          runtime_ui_context.window = &win;
          runtime_ui_context.audio = &bus.audio();
-@@ -3824,7 +3896,25 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -3824,7 +3900,25 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
          runtime_ui_config.menu.callbacks.get_text = runtime_ui_get_text;
          runtime_ui_config.menu.callbacks.set_text = runtime_ui_set_text;
  #endif
@@ -2216,7 +3416,7 @@ index c166c21..085974e 100644
              static const char* const resolution_choices[] = {
                  "1x", "2x", "3x", "4x",
                  "5x (experimental)", "6x (experimental)", "7x (experimental)",
-@@ -4001,8 +4091,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -4001,8 +4095,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
              runtime_ui_extras.push_back(enhanced_item);
          }
  
@@ -2226,11 +3426,12 @@ index c166c21..085974e 100644
 +            runtime_ui_extras.push_back(touch_layout_ui::edit_item());
 +            runtime_ui_extras.push_back(touch_layout_ui::scale_item());
 +            runtime_ui_extras.push_back(touch_layout_ui::opacity_item());
++            runtime_ui_extras.push_back(touch_layout_ui::screenshot_button_item());
 +        }
  
          RecompRuntimeUiItem fps_item{};
          fps_item.key         = GBARECOMP_UI_KEY_FPS;
-@@ -5061,9 +5155,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -5061,9 +5160,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
  #endif
                  }
                  if (phase_active) fp_t1 = FramePhaseRing::now_ns();
@@ -2244,7 +3445,7 @@ index c166c21..085974e 100644
                  // Windowed present-in-place stays inside one step_once() for
                  // the whole session, so the outer loop's auto-flush never runs.
                  maybe_flush_battery(frame);
-@@ -5512,6 +5609,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -5512,6 +5614,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
  #endif
                  }
                  if (phase_active) fp_t1 = FramePhaseRing::now_ns();
@@ -2252,7 +3453,7 @@ index c166c21..085974e 100644
                  if (present_frame) present_live_frame();
                  // Framedump (capture runs only) is attributed to present_us.
                  if (framedump_dir && frame >= framedump_start &&
-@@ -5524,7 +5622,6 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -5524,7 +5627,6 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                      if (++framedump_written >= framedump_max) host_quit = true;
                  }
                  if (phase_active) fp_t2 = FramePhaseRing::now_ns();
@@ -2451,20 +3652,21 @@ index 1457136..d863ff5 100644
          }
  
 diff --git a/src/runtime/touch_controls_ui.h b/src/runtime/touch_controls_ui.h
-index 0150afc..32d33a5 100644
+index 0150afc..3b7c09a 100644
 --- a/src/runtime/touch_controls_ui.h
 +++ b/src/runtime/touch_controls_ui.h
-@@ -6,6 +6,9 @@
+@@ -6,6 +6,10 @@
  namespace gbarecomp {
  
  inline constexpr char kTouchControlsUiKey[] = "input.touch_controls";
 +inline constexpr char kTouchLayoutEditUiKey[] = "input.touch_layout_edit";
 +inline constexpr char kTouchScaleUiKey[] = "input.touch_scale";
 +inline constexpr char kTouchOpacityUiKey[] = "input.touch_opacity";
++inline constexpr char kTouchShotUiKey[] = "input.touch_screenshot_button";
  
  inline RecompRuntimeUiItem touch_controls_ui_item() {
      RecompRuntimeUiItem item{};
-@@ -30,4 +33,36 @@ inline int touch_controls_ui_set(HostWindow* window, int value) {
+@@ -30,4 +34,45 @@ inline int touch_controls_ui_set(HostWindow* window, int value) {
      return 1;
  }
  
@@ -2486,6 +3688,15 @@ index 0150afc..32d33a5 100644
 +    item.description = "Size of the on-screen buttons.";
 +    item.type = RECOMP_RUNTIME_UI_INT;
 +    item.minimum = 70; item.maximum = 140; item.step = 5;
++    return item;
++}
++inline RecompRuntimeUiItem screenshot_button_item() {
++    RecompRuntimeUiItem item{};
++    item.key = kTouchShotUiKey;
++    item.section = "Input";
++    item.label = "Screenshot touch button";
++    item.description = "Show the camera button on screen: tap it to save a PNG into the screenshots gallery. Drag it in Edit touch layout to move it.";
++    item.type = RECOMP_RUNTIME_UI_BOOL;
 +    return item;
 +}
 +inline RecompRuntimeUiItem opacity_item() {

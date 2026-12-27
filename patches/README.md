@@ -19,12 +19,13 @@ propio GBARecomp en el commit de arriba.
 ## Cambios
 
 - `gbarecomp-vrally3.patch` — contra el commit de GBARecomp indicado
-  (21 archivos, +1435/−170). Incluye, entre otros:
+  (25 archivos, +2367/−181). Incluye, entre otros:
   - variantes `code_copy` que comparten dirección RAM (IRQ de menús/carrera,
     mixer) coexistiendo verificadas por bytes (`ram_templates.cpp`);
   - puente intérprete: continuación IRQ y retorno de interrupción sin fugar
     pila, mensajes fatales con contexto (`runtime_arm_default_aborts.cpp`);
-  - editor de controles táctiles arrastrable (incluido el botón Menu),
+  - editor de controles táctiles arrastrable (incluidos Menu y el botón
+    cámara de captura, activable/desactivable y persistente),
     tamaño/opacidad persistentes (`host_window.cpp`, `touch_*`);
   - supersampling de presentación con tope y seam de alta resolución para la
     capa host del z-buffer (`runtime.*`, `gba_high_resolution.*`, `gba_ppu.*`);
@@ -46,7 +47,14 @@ propio GBARecomp en el commit de arriba.
   - presentación de escritorio v1.0.1: ventana redimensionable, destino
     centrado con aspecto desde el tamaño vivo (sin logical size en
     escritorio), menú Display usable a 480p, marcador de sesión en
-    `crash.log` junto al ejecutable y seam del launcher (sin Mods, Logs).
+    `crash.log` junto al ejecutable y seam del launcher (sin Mods, Logs);
+  - captura PNG del jugador y galería de capturas en el menú en juego
+    (miniaturas/fecha, vista grande, exportar a Descargas —Android vía
+    MediaStore `Download/VRally3Recomp` en `GbaGameActivity.java`, PC a la
+    carpeta Descargas— y borrar con confirmación), y contador FPS que
+    muestra la resolución de renderizado del juego (framebuffer muestreado
+    menos el crop widescreen), no el tamaño de ventana/pantalla
+    (`host_window.cpp`, `host_capture.*`).
 - `recomp-ui-vrally3.patch` — contra el commit de recomp-ui indicado
   (6 archivos, +141/−6): launcher PC con las mismas secciones que Android
   (sin Mods por título, botón Logs con ver/exportar crash log), escala de
